@@ -16,6 +16,7 @@ class LabelLine(BaseModel):
 
 class SquareLabel(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    size: Literal["2x2", "2x1"] = "2x2"
     barcode: str | None = Field(default=None, min_length=1, max_length=60, pattern=r"^[ -~]+$")
     lines: list[LabelLine] = Field(min_length=1, max_length=12)
 
@@ -38,19 +39,20 @@ def _wrap(text, font, width):
 
 
 def square_image(label: SquareLabel, dpi: int) -> Image.Image:
-    side, margin = 2 * dpi, round(dpi * 0.10)
-    width = side - 2 * margin
-    image = Image.new("1", (side, side), 1)
+    across, high = 2 * dpi, dpi if label.size == "2x1" else 2 * dpi
+    margin = round(dpi * (0.06 if label.size == "2x1" else 0.10))
+    width = across - 2 * margin
+    image = Image.new("1", (across, high), 1)
     draw = ImageDraw.Draw(image)
     start = margin
     if label.barcode is not None:
         modules = Code128(label.barcode).build()[0]
         # Code 128 requires a quiet zone of ten modules at both ends.
-        module = side // (len(modules) + 20)
+        module = across // (len(modules) + 20)
         if module < 1:
             raise ValueError("The barcode does not fit this label.")
-        left = (side - module * len(modules)) // 2
-        bottom = start + round(dpi * 0.37)
+        left = (across - module * len(modules)) // 2
+        bottom = start + round(dpi * (0.25 if label.size == "2x1" else 0.37))
         for i, bit in enumerate(modules):
             if bit == "1":
                 draw.rectangle((left+i*module, start, left+(i+1)*module-1, bottom), fill=0)
@@ -68,7 +70,7 @@ def square_image(label: SquareLabel, dpi: int) -> Image.Image:
             for part in _wrap(line.text, font, width):
                 rows.append((y, part, font))
                 y += ascent + descent + 2
-        if y <= side - margin:
+        if y <= high - margin:
             for y, text, font in rows:
                 draw.text((margin, y), text, font=font, fill=0)
             return image
