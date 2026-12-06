@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 import os
-from typing import Any, cast
+from typing import Any, Literal, cast
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
 import httpx
 from daylily_tapdb.revisions import RevisionConflict
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from zebra_day import paths as xdg
 from zebra_day.client import PrinterRecord
+from zebra_day.private_labels import SquareLabel, download, raster_zpl, square_image
 
 router = APIRouter()
 THEME_NAMES = {"original", "light", "dark", "ssf", "viridis", "viridis-dark"}
@@ -419,6 +420,38 @@ async def render_label_png(request: Request, render_req: RenderRequest):
     filename = png_url.rsplit("/", 1)[-1]
     path = xdg.get_generated_files_dir() / filename
     return FileResponse(path=str(path), media_type="image/png", filename=filename)
+
+
+class PrivatePrintRequest(BaseModel):
+    request_id: UUID
+    lab: str = Field(min_length=1, max_length=200)
+    printer_euid: str = Field(min_length=1, max_length=100)
+    dpi: Literal[203, 300, 600]
+    label: SquareLabel
+
+
+@router.post("/private-labels/render/{fmt}")
+def private_label_render(fmt: Literal["png", "pdf"], label: SquareLabel):
+    try:
+        image = square_image(label, 203)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return Response(download(image, fmt, 203), media_type={"png": "image/png", "pdf": "application/pdf"}[fmt],
+                    headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@router.post("/private-labels/print", response_model=PrintResponse)
+async def private_label_print(request: Request, body: PrivatePrintRequest):
+    printer = _client(request).get_printer(body.printer_euid, lab=body.lab)
+    if printer is None or printer.status != "active" or printer.print_method != "socket":
+        raise HTTPException(409, "This physical printer is unavailable.")
+    try:
+        image = square_image(body.label, body.dpi)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    result = await print_label(request, PrintRequest(request_id=body.request_id, lab=body.lab,
+                               printer_euid=body.printer_euid, zpl_content=raster_zpl(image)))
+    return result.model_copy(update={"zpl_content": ""})
 
 
 @router.post("/print/resolve", response_model=ResolvePrintResponse)

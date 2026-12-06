@@ -811,7 +811,7 @@ class CognitoAuthMiddleware(BaseHTTPMiddleware):
             issuer = "zebra-day"
             subject = "bloom"
             kind = "service"
-        elif mode in {"service_token", "dag_read"}:
+        elif mode in {"service_token", "dag_read", "atlas_labels"}:
             issuer = "zebra-day"
             subject = mode
             kind = "service"
@@ -877,6 +877,21 @@ class CognitoAuthMiddleware(BaseHTTPMiddleware):
 
         print_hash = os.environ.get("ZEBRA_BLOOM_PRINT_TOKEN_SHA256", "")
         header = request.headers.get("authorization", "")
+        atlas_hash = os.environ.get("ZEBRA_ATLAS_LABEL_TOKEN_SHA256", "")
+        if atlas_hash and header.startswith("Bearer ") and hmac.compare_digest(
+            hashlib.sha256(header[7:].encode()).hexdigest(), atlas_hash
+        ):
+            path = request.url.path
+            allowed = (request.method == "POST" and path in {
+                "/api/v1/private-labels/render/png", "/api/v1/private-labels/render/pdf",
+                "/api/v1/private-labels/print",
+            }) or (request.method == "GET" and re.fullmatch(r"/api/v1/labs/[^/]+/printers", path))
+            if not allowed:
+                return Response(status_code=403)
+            request.state.user = {"service_principal": True, "auth_mode": "atlas_labels"}
+            request.state.auth_mode = "atlas_labels"
+            return await self._continue_authenticated(request, call_next)
+
         if print_hash and header.startswith("Bearer ") and hmac.compare_digest(
             hashlib.sha256(header[7:].encode()).hexdigest(), print_hash
         ):
