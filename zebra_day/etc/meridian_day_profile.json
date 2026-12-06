@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "mode": "canonical",
+  "template_prefix": "ZGX",
+  "role_prefixes": {
+    "generic": "ZG",
+    "template": "ZX",
+    "lineage": "ZE",
+    "instances": {}
+  }
+}

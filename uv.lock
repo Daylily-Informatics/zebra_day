@@ -518,8 +518,8 @@ wheels = [
 
 [[package]]
 name = "daylily-tapdb"
-version = "9.0.9"
-source = { git = "https://github.com/Daylily-Informatics/daylily-tapdb.git?rev=9.0.9#52d5f498dc4751b7e42d346bee2811a14080e5a5" }
+version = "14.2.0"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cli-core-yo" },
     { name = "jsonschema" },
@@ -531,6 +531,10 @@ dependencies = [
     { name = "sqlalchemy" },
     { name = "typer" },
     { name = "uuid6" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/5a/0a/df6dda53fd4e4e51868fc9e62996075a76f61727e3a7a993069820c8e6e9/daylily_tapdb-14.2.0.tar.gz", hash = "sha256:18ff85d5c97658c43e6fc5c38ca618a4cd31482eb34d8ebf555895b0e761291a", size = 1640496, upload-time = "2026-12-06T10:20:57.694Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f2/b1/512b33c50781076fedd132c89e0c5a0c18db0a824edf6b3b4d2c824fa3fb/daylily_tapdb-14.2.0-py3-none-any.whl", hash = "sha256:09b9cb3407a1e3a529a18cd3d00df0bfb08256e076d68d8642ccae3c1de11c15", size = 862241, upload-time = "2026-12-06T10:20:55.409Z" },
 ]
 
 [[package]]
@@ -1064,11 +1068,11 @@ wheels = [
 
 [[package]]
 name = "meridian-euid"
-version = "0.4.7"
+version = "1.0.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/7c/ea/eff4b7b442f20fa5aa968735ee17f43f9d8e9621da89230426a43203ef5b/meridian_euid-0.4.7.tar.gz", hash = "sha256:27b65eba282a904a876c7df16b48a8329900190cf5830a5fd61776f89d98a62a", size = 19238, upload-time = "2026-06-04T09:47:05.716Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e8/1e/979db40ac4885dd5c82abd8f5efac3fa48378969cccd76367fa6e4f7a236/meridian_euid-1.0.1.tar.gz", hash = "sha256:ac34e3e7ca9ca667be87505ecc7d1422e8ed06292ab27cc2c80c47e10dea3a7f", size = 21986, upload-time = "2026-12-03T01:04:46.495Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/21/53/8c9b0dd4f9ec901b0289e6f7fc20163d588d20019edd6f437233cf834c91/meridian_euid-0.4.7-py3-none-any.whl", hash = "sha256:a369a21b4bc7835848ea424bc0a9b1f8273afb13e7ab0c9e83bdd9111a7dd1c8", size = 15316, upload-time = "2026-06-04T09:47:04.808Z" },
+    { url = "https://files.pythonhosted.org/packages/0b/b9/a966534a8d556c902f0955038b8412e70db78caf4127641132d993917c7b/meridian_euid-1.0.1-py3-none-any.whl", hash = "sha256:bd695e59eaa437689f8b891824f0fbc31f374230f540bad4753ff52fc4c111f2", size = 16894, upload-time = "2026-12-03T01:04:45.598Z" },
 ]
 
 [[package]]
@@ -1669,6 +1673,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/58/ef/172eb8e23c80491fc72f1401c72f9305663873649351306a38b18406b0c9/pytest_playwright-0.8.0.tar.gz", hash = "sha256:7888d4a2443160c82e0c506c437076679f86b36d1910427250d90fbf1843a981", size = 17132, upload-time = "2026-05-18T10:16:15.919Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/fe/71/1c545fac6a9054b52b3771238fb2dc6e8f1d0ccec116e1c7786ec191887c/pytest_playwright-0.8.0-py3-none-any.whl", hash = "sha256:856aae6efd4bc055f2ef229c647768760bcaad5cd3a5983c314ac260a974a933", size = 17143, upload-time = "2026-05-18T10:16:18.226Z" },
+]
+
+[[package]]
+name = "python-barcode"
+version = "0.16.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/0e/f2/4c0b07f100e1e184ba682021322c336bbba6aa7adfabd2616f70eff917d9/python_barcode-0.16.1.tar.gz", hash = "sha256:665ed09516b0088b5593061c5ac8662caa0b08d56bdad328388b1cab39939ac5", size = 233777, upload-time = "2025-08-27T11:05:45.614Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b2/34/810885dca784b02e5ad0f71ced9c06ba5e9d33a6493bc886f7470ce82a39/python_barcode-0.16.1-py3-none-any.whl", hash = "sha256:5776567478c9a0dae473374bb86631ba0b5ea99aaf302763b364e367ac51f367", size = 228046, upload-time = "2025-08-27T11:05:42.776Z" },
 ]
 
 [[package]]
@@ -2432,6 +2445,7 @@ dependencies = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "pytest-playwright" },
+    { name = "python-barcode" },
     { name = "python-jose", extra = ["cryptography"] },
     { name = "python-multipart" },
     { name = "pytz" },
@@ -2452,7 +2466,7 @@ requires-dist = [
     { name = "boto3", specifier = ">=1.26.0" },
     { name = "cli-core-yo", specifier = "==2.1.1" },
     { name = "daylily-auth-cognito", specifier = "==2.1.5" },
-    { name = "daylily-tapdb", git = "https://github.com/Daylily-Informatics/daylily-tapdb.git?rev=9.0.9" },
+    { name = "daylily-tapdb", specifier = "==14.2.0" },
     { name = "fastapi", specifier = ">=0.109.0" },
     { name = "httpx" },
     { name = "ipython", specifier = ">=8.16.0" },
@@ -2468,6 +2482,7 @@ requires-dist = [
     { name = "pytest", specifier = ">=7.4.0" },
     { name = "pytest-cov", specifier = ">=4.0.0" },
     { name = "pytest-playwright", specifier = ">=0.4.4" },
+    { name = "python-barcode", specifier = ">=0.15,<1" },
     { name = "python-jose", extras = ["cryptography"], specifier = ">=3.3.0" },
     { name = "python-multipart", specifier = ">=0.0.6" },
     { name = "pytz", specifier = ">=2023.3" },
