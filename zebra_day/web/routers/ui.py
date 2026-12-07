@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections import Counter
 from queue import Empty, Queue
 from threading import Thread
 from typing import Any
@@ -73,32 +74,30 @@ def _client(request: Request):
     return request.app.state.zebra_day
 
 
-def _labs_dict(request: Request) -> dict[str, Any]:
-    client = _client(request)
-    payload: dict[str, Any] = {}
-    for lab in client.list_labs():
-        printers: dict[str, Any] = {}
-        for printer in client.list_printers(lab):
-            printer_payload = dict(printer.to_payload())
-            printer_payload["printer_euid"] = printer_payload.pop("euid", "")
-            printer_payload.pop("printer_id", None)
-            printers[printer_payload["printer_euid"]] = printer_payload
-        payload[lab] = {
-            "lab_display_name": lab.replace("-", " ").title(),
-            "printers": printers,
-        }
+def _labs_dict(client, labs) -> dict[str, Any]:
+    payload = {
+        lab: {"lab_display_name": lab.replace("-", " ").title(), "printers": {}}
+        for lab in labs
+    }
+    for printer in client.list_printers():
+        if printer.lab in payload:
+            values = dict(printer.to_payload())
+            values["printer_euid"] = values.pop("euid", "")
+            values.pop("printer_id", None)
+            payload[printer.lab]["printers"][values["printer_euid"]] = values
     return payload
 
 
 @router.get("/", response_class=HTMLResponse)
-async def dashboard(request: Request):
+def dashboard(request: Request):
     client = _client(request)
     labs = client.list_labs()
-    printer_count = len(client.list_printers())
+    printers = client.list_printers()
+    printer_counts = Counter(printer.lab for printer in printers)
     template_count = len(client.list_templates())
     stats = {
         "total_labs": len(labs),
-        "total_printers": printer_count,
+        "total_printers": len(printers),
         "online_printers": 0,
         "total_templates": template_count,
     }
@@ -110,7 +109,7 @@ async def dashboard(request: Request):
             {
                 "lab": lab,
                 "display_name": lab.replace("-", " ").title(),
-                "printer_count": len(client.list_printers(lab)),
+                "printer_count": printer_counts[lab],
             }
             for lab in labs
         ],
@@ -120,7 +119,7 @@ async def dashboard(request: Request):
 
 
 @router.get("/admin", response_class=HTMLResponse)
-async def admin(request: Request):
+def admin(request: Request):
     user = getattr(request.state, "user", {}) or {}
     if not has_any_role(list(user.get("roles") or []), ADMIN_ALLOWED_ROLES):
         return RedirectResponse(url="/auth/error?reason=not_authorized", status_code=302)
@@ -154,7 +153,7 @@ async def admin(request: Request):
 
 
 @router.get("/printers", response_class=HTMLResponse)
-async def printers_index(request: Request):
+def printers_index(request: Request):
     client = _client(request)
     labs = client.list_labs()
     printers = client.list_printers()
@@ -173,7 +172,7 @@ async def printers_index(request: Request):
 
 
 @router.get("/printers/{lab}", response_class=HTMLResponse)
-async def printers_by_lab(request: Request, lab: str):
+def printers_by_lab(request: Request, lab: str):
     client = _client(request)
     labs = client.list_labs()
     lab_exists = lab in labs
@@ -193,7 +192,7 @@ async def printers_by_lab(request: Request, lab: str):
 
 
 @router.get("/templates", response_class=HTMLResponse)
-async def templates_page(request: Request):
+def templates_page(request: Request):
     client = _client(request)
     template_names = client.list_templates()
     context = get_modern_context(
@@ -206,7 +205,7 @@ async def templates_page(request: Request):
 
 
 @router.get("/print", response_class=HTMLResponse)
-async def print_page(
+def print_page(
     request: Request,
     lab: str | None = None,
     printer_euid: str | None = None,
@@ -218,7 +217,7 @@ async def print_page(
         request,
         active_page="print",
         labs=labs,
-        labs_dict=json.dumps(_labs_dict(request)),
+        labs_dict=json.dumps(_labs_dict(client, labs)),
         selected_lab=lab or "",
         selected_printer_euid=printer_euid or "",
         selected_template=label_zpl_style or "",
@@ -228,7 +227,7 @@ async def print_page(
 
 
 @router.get("/config", response_class=HTMLResponse)
-async def config_page(request: Request):
+def config_page(request: Request):
     settings = request.app.state.settings
     runtime = _client(request).runtime_summary()
     context = get_modern_context(

@@ -12,6 +12,7 @@ from daylily_tapdb.revisions import RevisionConflict
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from zebra_day import paths as xdg
 from zebra_day.client import PrinterRecord
@@ -218,12 +219,12 @@ def _printer_info(record: PrinterRecord) -> PrinterInfo:
 
 
 @router.get("/labs", response_model=list[str])
-async def list_labs(request: Request) -> list[str]:
+def list_labs(request: Request) -> list[str]:
     return list(_client(request).list_labs())
 
 
 @router.post("/labs", response_model=LabInfo, status_code=201)
-async def create_lab(request: Request, payload: LabCreateRequest) -> LabInfo:
+def create_lab(request: Request, payload: LabCreateRequest) -> LabInfo:
     lab = payload.lab.strip()
     if not lab:
         raise HTTPException(status_code=400, detail="lab is required")
@@ -247,7 +248,7 @@ async def create_lab(request: Request, payload: LabCreateRequest) -> LabInfo:
 
 
 @router.get("/labs/{lab}/printers", response_model=list[PrinterInfo])
-async def list_printers(request: Request, lab: str) -> list[PrinterInfo]:
+def list_printers(request: Request, lab: str) -> list[PrinterInfo]:
     if lab not in _client(request).list_labs():
         raise HTTPException(
             status_code=404,
@@ -257,7 +258,7 @@ async def list_printers(request: Request, lab: str) -> list[PrinterInfo]:
 
 
 @router.get("/labs/{lab}/printers/{printer_euid}", response_model=PrinterInfo)
-async def get_printer(request: Request, lab: str, printer_euid: str) -> PrinterInfo:
+def get_printer(request: Request, lab: str, printer_euid: str) -> PrinterInfo:
     printer = _client(request).get_printer(printer_euid, lab=lab)
     if printer is None:
         raise HTTPException(status_code=404, detail=f"Printer not found: {lab}/{printer_euid}")
@@ -265,7 +266,7 @@ async def get_printer(request: Request, lab: str, printer_euid: str) -> PrinterI
 
 
 @router.patch("/labs/{lab}/printers/{printer_euid}", response_model=PrinterInfo)
-async def patch_printer(
+def patch_printer(
     request: Request,
     lab: str,
     printer_euid: str,
@@ -296,7 +297,7 @@ async def patch_printer(
 
 
 @router.post("/labs/{lab}/discover", response_model=list[PrinterInfo])
-async def discover_lab_printers(
+def discover_lab_printers(
     request: Request,
     lab: str,
     payload: DiscoverRequest,
@@ -318,7 +319,7 @@ async def discover_lab_printers(
 
 
 @router.post("/labs/{lab}/printers/{printer_euid}/sync", response_model=PrinterInfo)
-async def sync_printer(request: Request, lab: str, printer_euid: str) -> PrinterInfo:
+def sync_printer(request: Request, lab: str, printer_euid: str) -> PrinterInfo:
     try:
         updated = _client(request).sync_printer_metadata(printer_euid, lab)
     except KeyError as exc:
@@ -327,12 +328,12 @@ async def sync_printer(request: Request, lab: str, printer_euid: str) -> Printer
 
 
 @router.get("/templates", response_model=list[str])
-async def list_templates(request: Request) -> list[str]:
+def list_templates(request: Request) -> list[str]:
     return list(_client(request).list_templates())
 
 
 @router.get("/templates/{template_name}", response_model=TemplateInfo)
-async def get_template(request: Request, template_name: str) -> TemplateInfo:
+def get_template(request: Request, template_name: str) -> TemplateInfo:
     template = _client(request).get_template(template_name)
     if template is None:
         raise HTTPException(status_code=404, detail=f"Template not found: {template_name}")
@@ -340,7 +341,7 @@ async def get_template(request: Request, template_name: str) -> TemplateInfo:
 
 
 @router.post("/templates", response_model=TemplateInfo)
-async def save_template(request: Request, payload: TemplateSaveRequest) -> TemplateInfo:
+def save_template(request: Request, payload: TemplateSaveRequest) -> TemplateInfo:
     raw_name = payload.filename.strip()
     if not raw_name:
         raise HTTPException(status_code=400, detail="filename is required")
@@ -356,7 +357,7 @@ async def save_template(request: Request, payload: TemplateSaveRequest) -> Templ
 
 
 @router.delete("/templates/{template_name}")
-async def delete_template(
+def delete_template(
     request: Request, template_name: str, expected_revision: int | None = Query(None, ge=0)
 ) -> dict[str, Any]:
     try:
@@ -367,12 +368,12 @@ async def delete_template(
 
 
 @router.get("/label-profiles", response_model=list[LabelProfileInfo])
-async def list_label_profiles(request: Request) -> list[LabelProfileInfo]:
+def list_label_profiles(request: Request) -> list[LabelProfileInfo]:
     return [LabelProfileInfo(**item) for item in _client(request).list_label_profiles()]
 
 
 @router.get("/label-profiles/{profile_name}", response_model=LabelProfileInfo)
-async def get_label_profile(request: Request, profile_name: str) -> LabelProfileInfo:
+def get_label_profile(request: Request, profile_name: str) -> LabelProfileInfo:
     payload = _client(request).get_label_profile(profile_name)
     if payload is None:
         raise HTTPException(status_code=404, detail=f"Label profile not found: {profile_name}")
@@ -380,7 +381,7 @@ async def get_label_profile(request: Request, profile_name: str) -> LabelProfile
 
 
 @router.post("/render", response_model=RenderResponse)
-async def render_label(request: Request, render_req: RenderRequest) -> RenderResponse:
+def render_label(request: Request, render_req: RenderRequest) -> RenderResponse:
     if not render_req.template and not render_req.zpl_content:
         raise HTTPException(
             status_code=400, detail="Either 'template' or 'zpl_content' must be provided"
@@ -405,7 +406,7 @@ async def render_label(request: Request, render_req: RenderRequest) -> RenderRes
 
 
 @router.post("/render/png")
-async def render_label_png(request: Request, render_req: RenderRequest):
+def render_label_png(request: Request, render_req: RenderRequest):
     _zpl_string, png_url = _client(request).render_label(
         template=render_req.template,
         zpl_content=render_req.zpl_content,
@@ -440,8 +441,7 @@ def private_label_render(fmt: Literal["png", "pdf"], label: SquareLabel):
                     headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 
-@router.post("/private-labels/print", response_model=PrintResponse)
-async def private_label_print(request: Request, body: PrivatePrintRequest):
+def _private_print_request(request: Request, body: PrivatePrintRequest) -> PrintRequest:
     printer = _client(request).get_printer(body.printer_euid, lab=body.lab)
     if printer is None or printer.status != "active" or printer.print_method != "socket":
         raise HTTPException(409, "This physical printer is unavailable.")
@@ -449,13 +449,19 @@ async def private_label_print(request: Request, body: PrivatePrintRequest):
         image = square_image(body.label, body.dpi)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
-    result = await print_label(request, PrintRequest(request_id=body.request_id, lab=body.lab,
-                               printer_euid=body.printer_euid, zpl_content=raster_zpl(image)))
+    return PrintRequest(request_id=body.request_id, lab=body.lab,
+                        printer_euid=body.printer_euid, zpl_content=raster_zpl(image))
+
+
+@router.post("/private-labels/print", response_model=PrintResponse)
+async def private_label_print(request: Request, body: PrivatePrintRequest):
+    print_request = await run_in_threadpool(_private_print_request, request, body)
+    result = await print_label(request, print_request)
     return result.model_copy(update={"zpl_content": ""})
 
 
 @router.post("/print/resolve", response_model=ResolvePrintResponse)
-async def resolve_print(request: Request, print_req: PrintRequest) -> ResolvePrintResponse:
+def resolve_print(request: Request, print_req: PrintRequest) -> ResolvePrintResponse:
     try:
         resolved = _client(request).resolve_print_request(
             lab=print_req.lab,
@@ -516,7 +522,8 @@ async def print_label(request: Request, print_req: PrintRequest) -> PrintRespons
     if not allowed:
         raise HTTPException(status_code=429, detail=reason)
     try:
-        result = _client(request).tracked_print_job(
+        result = await run_in_threadpool(
+            _client(request).tracked_print_job,
             str(print_req.request_id or uuid4()),
             lab=print_req.lab,
             printer_euid=print_req.printer_euid,
@@ -544,7 +551,7 @@ async def print_label(request: Request, print_req: PrintRequest) -> PrintRespons
 
 
 @router.get("/config")
-async def get_runtime_config(request: Request) -> dict[str, Any]:
+def get_runtime_config(request: Request) -> dict[str, Any]:
     settings = request.app.state.settings
     summary = dict(_client(request).runtime_summary())
     summary.update(
