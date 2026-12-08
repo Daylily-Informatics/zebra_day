@@ -50,7 +50,7 @@ function showTooltip(e) {
         color: white;
         padding: 6px 10px;
         border-radius: 6px;
-        font-size: 12px;
+        font-size: calc(12px + var(--dayhoff-font-offset, 0px));
         max-width: 280px;
         z-index: 9999;
         pointer-events: none;

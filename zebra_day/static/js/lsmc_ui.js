@@ -50,11 +50,19 @@
     window.localStorage.setItem(serviceModeKey(), globalMode ? "global" : "service");
   }
 
+  // Font size belongs to the signed-in account. Keep physical label sizes independent.
+  function applyFontSize(preferences) {
+    const offset = preferences.font_size_offset_px ?? 0;
+    if (!Number.isSafeInteger(offset)) throw new TypeError("Font size offset must be an integer");
+    document.documentElement.style.setProperty("--dayhoff-font-offset", offset + "px");
+  }
+
   async function syncThemeFromBroker(select, globalCheckbox) {
     const response = await fetch("/api/v1/me/preferences", { credentials: "same-origin" });
     if (!response.ok) return;
     const payload = await response.json();
     const preferences = (payload && payload.preferences) || {};
+    applyFontSize(preferences);
     const serviceThemes = preferences.service_themes || preferences.theme_by_service || {};
     const theme = isGlobalThemeMode() ? preferences.theme : serviceThemes[service];
     if (!validTheme(theme)) return;
@@ -68,6 +76,12 @@
     if (globalCheckbox) globalCheckbox.checked = isGlobalThemeMode();
     if (globalCheckbox) globalCheckbox.checked = isGlobalThemeMode();
   }
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && document.querySelector(".lsmc-theme-control")) {
+      syncThemeFromBroker(null, null).catch(error => console.error("Could not load appearance settings", error));
+    }
+  });
 
   async function persistThemeToBroker(theme) {
     const body = isGlobalThemeMode() ? { theme } : { service_themes: { [service]: theme } };

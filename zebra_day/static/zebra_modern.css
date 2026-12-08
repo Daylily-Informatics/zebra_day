@@ -136,7 +136,7 @@ a:hover {
     gap: var(--spacing-sm);
     color: var(--color-white);
     font-weight: 700;
-    font-size: 1.25rem;
+    font-size: calc(1.25rem + var(--dayhoff-font-offset, 0px));
 }
 
 .logo:hover {
@@ -192,7 +192,7 @@ a:hover {
     background: none;
     border: none;
     color: var(--color-white);
-    font-size: 1.5rem;
+    font-size: calc(1.5rem + var(--dayhoff-font-offset, 0px));
     cursor: pointer;
 }
 
@@ -219,7 +219,7 @@ a:hover {
 
 .footer-info {
     color: var(--color-gray-400);
-    font-size: 0.875rem;
+    font-size: calc(0.875rem + var(--dayhoff-font-offset, 0px));
 }
 
 .footer-sep {
@@ -233,7 +233,7 @@ a:hover {
 
 .footer-links a {
     color: var(--color-gray-400);
-    font-size: 0.875rem;
+    font-size: calc(0.875rem + var(--dayhoff-font-offset, 0px));
     display: flex;
     align-items: center;
     gap: var(--spacing-xs);
@@ -262,7 +262,7 @@ a:hover {
 }
 
 .card-title {
-    font-size: 1.25rem;
+    font-size: calc(1.25rem + var(--dayhoff-font-offset, 0px));
     font-weight: 600;
     color: var(--color-white);
     margin: 0;
@@ -275,7 +275,7 @@ a:hover {
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 1.5rem;
+    font-size: calc(1.5rem + var(--dayhoff-font-offset, 0px));
 }
 
 .card-icon.primary { background: rgba(99, 102, 241, 0.15); color: var(--color-highlight); }
@@ -307,14 +307,14 @@ a:hover {
 }
 
 .stat-value {
-    font-size: 2.25rem;
+    font-size: calc(2.25rem + var(--dayhoff-font-offset, 0px));
     font-weight: 700;
     color: var(--color-white);
     line-height: 1;
 }
 
 .stat-label {
-    font-size: 0.875rem;
+    font-size: calc(0.875rem + var(--dayhoff-font-offset, 0px));
     color: var(--color-gray-400);
     margin-top: var(--spacing-xs);
 }
@@ -327,7 +327,7 @@ a:hover {
     gap: var(--spacing-sm);
     padding: var(--spacing-sm) var(--spacing-lg);
     font-family: inherit;
-    font-size: 1rem;
+    font-size: calc(1rem + var(--dayhoff-font-offset, 0px));
     font-weight: 500;
     line-height: 1.5;
     text-align: center;
@@ -375,12 +375,12 @@ a:hover {
 
 .btn-sm {
     padding: var(--spacing-xs) var(--spacing-md);
-    font-size: 0.875rem;
+    font-size: calc(0.875rem + var(--dayhoff-font-offset, 0px));
 }
 
 .btn-lg {
     padding: var(--spacing-md) var(--spacing-xl);
-    font-size: 1.125rem;
+    font-size: calc(1.125rem + var(--dayhoff-font-offset, 0px));
 }
 
 /* Grid System */
@@ -442,7 +442,7 @@ a:hover {
     width: 100%;
     padding: var(--spacing-sm) var(--spacing-md);
     font-family: var(--font-mono);
-    font-size: 1rem;
+    font-size: calc(1rem + var(--dayhoff-font-offset, 0px));
     line-height: 1.5;
     color: var(--color-white);
     background-color: var(--color-gray-700);
@@ -499,7 +499,7 @@ select.form-control {
     font-weight: 600;
     color: var(--color-gray-300);
     background: var(--color-gray-700);
-    font-size: 0.875rem;
+    font-size: calc(0.875rem + var(--dayhoff-font-offset, 0px));
     text-transform: uppercase;
     letter-spacing: 0.05em;
 }
@@ -517,7 +517,7 @@ select.form-control {
     display: inline-flex;
     align-items: center;
     padding: var(--spacing-xs) var(--spacing-sm);
-    font-size: 0.75rem;
+    font-size: calc(0.75rem + var(--dayhoff-font-offset, 0px));
     font-weight: 600;
     line-height: 1;
     border-radius: var(--radius-full);
@@ -589,7 +589,7 @@ select.form-control {
 .toast-info { border-left-color: var(--color-info); }
 
 .toast-icon {
-    font-size: 1.25rem;
+    font-size: calc(1.25rem + var(--dayhoff-font-offset, 0px));
 }
 
 .toast-success .toast-icon { color: var(--color-success); }
@@ -608,7 +608,7 @@ select.form-control {
 }
 
 .toast-message {
-    font-size: 0.875rem;
+    font-size: calc(0.875rem + var(--dayhoff-font-offset, 0px));
     color: var(--color-gray-400);
 }
 
@@ -616,7 +616,7 @@ select.form-control {
     background: none;
     border: none;
     color: var(--color-gray-500);
-    font-size: 1.25rem;
+    font-size: calc(1.25rem + var(--dayhoff-font-offset, 0px));
     cursor: pointer;
     padding: 0;
     line-height: 1;
@@ -676,7 +676,7 @@ select.form-control {
 .scan-current {
     color: var(--color-gray-300);
     font-family: "JetBrains Mono", monospace;
-    font-size: 0.875rem;
+    font-size: calc(0.875rem + var(--dayhoff-font-offset, 0px));
 }
 
 .scan-ip-list {
@@ -687,7 +687,7 @@ select.form-control {
     height: 240px;
     overflow: auto;
     font-family: "JetBrains Mono", monospace;
-    font-size: 0.875rem;
+    font-size: calc(0.875rem + var(--dayhoff-font-offset, 0px));
     color: var(--color-gray-200);
 }
 
@@ -705,7 +705,7 @@ select.form-control {
 
 .scan-ip-row .scan-ip-meta {
     color: var(--color-gray-400);
-    font-size: 0.8rem;
+    font-size: calc(0.8rem + var(--dayhoff-font-offset, 0px));
 }
 
 .scan-actions {
@@ -759,7 +759,7 @@ select.form-control {
     background: rgba(99, 102, 241, 0.12);
     color: var(--color-highlight);
     font-family: var(--font-mono);
-    font-size: 0.72rem;
+    font-size: calc(0.72rem + var(--dayhoff-font-offset, 0px));
     letter-spacing: 0.08em;
     text-transform: uppercase;
 }
@@ -774,7 +774,7 @@ select.form-control {
 
 .auth-title {
     margin: 0;
-    font-size: clamp(2.8rem, 5vw, 4.4rem);
+    font-size: calc(clamp(2.8rem, 5vw, 4.4rem) + var(--dayhoff-font-offset, 0px));
     line-height: 0.95;
     color: var(--color-white);
     max-width: 10ch;
@@ -787,7 +787,7 @@ select.form-control {
 
 .auth-description {
     margin: 0;
-    font-size: 1.05rem;
+    font-size: calc(1.05rem + var(--dayhoff-font-offset, 0px));
     line-height: 1.65;
     max-width: 38rem;
 }
@@ -817,12 +817,12 @@ select.form-control {
     background: linear-gradient(135deg, rgba(99, 102, 241, 0.95), rgba(59, 130, 246, 0.9));
     color: var(--color-white);
     box-shadow: 0 18px 40px rgba(59, 130, 246, 0.22);
-    font-size: 1.2rem;
+    font-size: calc(1.2rem + var(--dayhoff-font-offset, 0px));
 }
 
 .auth-card-title {
     margin: 0.35rem 0 0;
-    font-size: 1.6rem;
+    font-size: calc(1.6rem + var(--dayhoff-font-offset, 0px));
     color: var(--color-white);
 }
 
@@ -854,7 +854,7 @@ select.form-control {
 }
 
 .page-title {
-    font-size: 2rem;
+    font-size: calc(2rem + var(--dayhoff-font-offset, 0px));
     font-weight: 700;
     color: var(--color-white);
     margin-bottom: var(--spacing-sm);
@@ -862,7 +862,7 @@ select.form-control {
 
 .page-subtitle {
     color: var(--color-gray-400);
-    font-size: 1.125rem;
+    font-size: calc(1.125rem + var(--dayhoff-font-offset, 0px));
 }
 
 /* Quick Actions */
@@ -892,7 +892,7 @@ select.form-control {
 }
 
 .action-card i {
-    font-size: 1.5rem;
+    font-size: calc(1.5rem + var(--dayhoff-font-offset, 0px));
     color: var(--color-highlight);
 }
 
@@ -928,7 +928,7 @@ code {
     background: var(--color-gray-700);
     padding: 2px 6px;
     border-radius: var(--radius-sm);
-    font-size: 0.875em;
+    font-size: calc(0.875em + 0.125 * var(--dayhoff-font-offset, 0px));
     color: var(--color-highlight);
 }
 
@@ -938,7 +938,7 @@ pre {
     padding: var(--spacing-lg);
     border-radius: var(--radius-md);
     overflow-x: auto;
-    font-size: 0.875rem;
+    font-size: calc(0.875rem + var(--dayhoff-font-offset, 0px));
     line-height: 1.6;
 }
 
@@ -956,7 +956,7 @@ pre {
 }
 
 .empty-state i {
-    font-size: 3rem;
+    font-size: calc(3rem + var(--dayhoff-font-offset, 0px));
     margin-bottom: var(--spacing-md);
     opacity: 0.5;
 }
@@ -981,7 +981,7 @@ pre {
   border-radius: 8px;
   background: color-mix(in srgb, Canvas 94%, transparent);
   box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
-  font-size: 0.78rem;
+  font-size: calc(0.78rem + var(--dayhoff-font-offset, 0px));
 }
 
 .lsmc-theme-control label {
@@ -2203,7 +2203,7 @@ html[data-theme="viridis-dark"] [class*="rejected"] {
   align-items: center;
   gap: 0.3rem;
   margin-top: 0.35rem;
-  font-size: 0.72rem;
+  font-size: calc(0.72rem + var(--dayhoff-font-offset, 0px));
 }
 
 html[data-theme="ssf"] .lsmc-theme-control,
@@ -2215,4 +2215,12 @@ html[data-theme="viridis-dark"] .lsmc-action-help-panel {
   background: var(--lsmc-dashboard-surface) !important;
   color: var(--lsmc-dashboard-text) !important;
   border-color: var(--lsmc-dashboard-border) !important;
+}
+
+@media screen {
+  :where(body) { font-size: calc(1rem + var(--dayhoff-font-offset, 0px)); }
+}
+
+@media print {
+  :root { --dayhoff-font-offset: 0px !important; }
 }
