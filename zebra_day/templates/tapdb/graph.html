@@ -1,0 +1,3 @@
+{% extends "templates/graph.html" %}
+{# TapDB's graph declares its own head without calling the base head. #}
+{% block head %}{{ super() }}{% include "_zebra_tapdb_appearance.html" %}{% endblock %}

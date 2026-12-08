@@ -1,0 +1,42 @@
+/* Screen text only. The host supplies the offset and the unadjusted root size. */
+@media screen {
+  html[data-zebra-tapdb-font] h1 { font-size: calc(2rem + var(--dayhoff-font-offset)); }
+  html[data-zebra-tapdb-font] h2 { font-size: calc(1.5rem + var(--dayhoff-font-offset)); }
+  html[data-zebra-tapdb-font] h3 { font-size: calc(1.17rem + var(--dayhoff-font-offset)); }
+  html[data-zebra-tapdb-font] small { font-size: calc(0.833333em + 0.166667 * var(--dayhoff-font-offset)); }
+  html[data-zebra-tapdb-font] .summary-card strong { font-size: calc(1.7rem + var(--dayhoff-font-offset)); }
+
+  /* JSONEditor's own fixed sizes override the host font on editable cells and menus. */
+  html[data-zebra-tapdb-font] :is(
+    div.jsoneditor-field, div.jsoneditor-value, .jsoneditor td, .jsoneditor th, .jsoneditor textarea,
+    pre.jsoneditor-preview, .jsoneditor-schema-error, .jsoneditor-popover,
+    .jsoneditor .autocomplete.dropdown, .jsoneditor-contextmenu .jsoneditor-menu button,
+    div.jsoneditor-tree div.jsoneditor-show-more, .jsoneditor-menu > button,
+    .jsoneditor-menu > .jsoneditor-modes > button, .jsoneditor-menu a:not(.jsoneditor-poweredBy),
+    .jsoneditor-navigation-bar, .jsoneditor-statusbar, .jsoneditor-treepath-element,
+    .jsoneditor-modal, .jsoneditor-modal :is(td, th, select, option, textarea, input, .jsoneditor-transform-preview)
+  ),
+  html[data-zebra-tapdb-font] .jsoneditor-modal #query { font-size: calc(14px + var(--dayhoff-font-offset)); }
+  html[data-zebra-tapdb-font] :is(.jsoneditor-field, .jsoneditor-value) { line-height: 1.25; }
+  html[data-zebra-tapdb-font] .jsoneditor-modal .pico-modal-header { font-size: calc(11pt + var(--dayhoff-font-offset)); }
+  html[data-zebra-tapdb-font] .jsoneditor-modal .pico-close { font-size: calc(24px + var(--dayhoff-font-offset)) !important; }
+  html[data-zebra-tapdb-font] .jsoneditor-treepath .jsoneditor-treepath-seperator { font-size: calc(9pt + var(--dayhoff-font-offset)); }
+  html[data-zebra-tapdb-font] .jsoneditor-menu a.jsoneditor-poweredBy,
+  html[data-zebra-tapdb-font] :is(div.jsoneditor-field, div.jsoneditor-value).jsoneditor-empty::after { font-size: calc(8pt + var(--dayhoff-font-offset)); }
+
+  /* TapDB's graph sidebar defines these sizes independently of the body. */
+  html[data-zebra-tapdb-font] .control-panel h3 { font-size: calc(1rem + var(--dayhoff-font-offset)); }
+  html[data-zebra-tapdb-font] #node-info-content { font-size: calc(0.9rem + var(--dayhoff-font-offset)); }
+  html[data-zebra-tapdb-font] :is(.control-group label, .range-row span) { font-size: calc(0.85rem + var(--dayhoff-font-offset)); }
+  html[data-zebra-tapdb-font] :is(.details-section-title, #graph-mode-status) { font-size: calc(0.82rem + var(--dayhoff-font-offset)); }
+  html[data-zebra-tapdb-font] :is(.type-filter-item, .json-block) { font-size: calc(0.78rem + var(--dayhoff-font-offset)); }
+  html[data-zebra-tapdb-font] .legend-item { font-size: calc(0.75rem + var(--dayhoff-font-offset)); }
+  html[data-zebra-tapdb-font] .subtype-chip { font-size: calc(0.72rem + var(--dayhoff-font-offset)); }
+
+  /* Upstream renders a few sidebar hints and relationship details with inline sizes. */
+  html[data-zebra-tapdb-font] :is(#sidebar, #relationship-dialog) [style*="font-size: 0.85rem"] { font-size: calc(0.85rem + var(--dayhoff-font-offset)) !important; }
+  html[data-zebra-tapdb-font] #node-info-content [style*="font-size:0.82rem"] { font-size: calc(0.82rem + var(--dayhoff-font-offset)) !important; }
+  html[data-zebra-tapdb-font] #node-info-content [style*="font-size:0.78rem"],
+  html[data-zebra-tapdb-font] #sidebar [style*="font-size: 0.78rem"] { font-size: calc(0.78rem + var(--dayhoff-font-offset)) !important; }
+  html[data-zebra-tapdb-font] #sidebar [style*="font-size: 0.74rem"] { font-size: calc(0.74rem + var(--dayhoff-font-offset)) !important; }
+}
