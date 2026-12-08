@@ -88,6 +88,7 @@ zebra_day = [
     "logs/*",
     "templates/*",
     "templates/modern/*",
+    "templates/tapdb/*.html",
     "web/*",
 ]
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
@@ -122,6 +123,11 @@ def build_tapdb_host_bridge(settings: ZebraDaySettings) -> TapdbHostBridge:
             TapdbHostNavLink(label="Config", href="/config"),
         ),
         extra_stylesheets=("/static/zebra_modern.css",),
+        template_override_dirs=(
+            str(Path(__file__).resolve().parents[1] / "templates" / "tapdb"),
+            # The overlays extend templates/... from the installed, pinned TapDB GUI.
+            str(files("daylily_tapdb.gui")),
+        ),
         extra_context=lambda _request: {
             "zebra_day_embedded": True,
             "deployment": settings.deployment_code,
