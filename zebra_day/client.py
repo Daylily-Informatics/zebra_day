@@ -7,6 +7,7 @@ import json
 import tomllib
 from contextlib import contextmanager
 from contextvars import ContextVar
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -642,9 +643,18 @@ class TapDBFleetRepository:
 
 
     @staticmethod
-    def _job_value(row):
-        return {**dict(row.json_addl or {}), "job_id": row.name, "job_euid": row.euid,
-                "status": (row.json_addl or {}).get("status"), "record_revision": row.record_revision}
+    def _job_properties(metadata):
+        # TapDB wraps identity claims. Zebra's direct print records use the root.
+        return metadata["properties"] if "identity_claim" in metadata else metadata
+
+    @classmethod
+    def _job_value(cls, row):
+        return {
+            **cls._job_properties(row.json_addl),
+            "job_id": row.name,
+            "job_euid": row.euid,
+            "record_revision": row.record_revision,
+        }
 
     def claim_print_job(self, request_id, payload):
         from uuid import UUID
@@ -660,21 +670,38 @@ class TapDBFleetRepository:
             )
             return claim.outcome == IdentityClaimOutcome.CREATED, self._job_value(claim.instance)
 
-    def get_print_job(self, request_id):
+    def _print_job_row(self, session, request_id):
         model = self._generic_instance
+        return session.query(model).filter(
+            model.category == "printing", model.type == "print-job", model.subtype == "generic",
+            model.name == request_id, model.is_deleted.is_(False),
+        ).one_or_none()
+
+    def get_print_job(self, request_id):
         with self._session(commit=False) as session:
-            row = session.query(model).filter(
-                model.category == "printing", model.type == "print-job", model.subtype == "generic",
-                model.name == request_id, model.is_deleted.is_(False),
-            ).one_or_none()
+            row = self._print_job_row(session, request_id)
             return self._job_value(row) if row is not None else None
 
     def finish_print_job(self, request_id, payload):
-        return self._upsert_instance(
-            template_code=PRINT_JOB_TEMPLATE_CODE, subtype="print-job", name=request_id,
-            payload={**payload, "status": payload["status"]},
-            bstatus=payload["status"], expected_revision=payload["record_revision"],
-        )
+        operations = _tapdb_import("daylily_tapdb.services.object_operations")
+        with self._session(commit=True) as session:
+            row = self._print_job_row(session, request_id)
+            if row is None:
+                raise KeyError(f"Print job not found: {request_id}")
+            metadata = deepcopy(row.json_addl)
+            properties = self._job_properties(metadata)
+            properties["status"] = payload["status"]
+            if "rendered_zpl" in payload:
+                properties["rendered_zpl"] = payload["rendered_zpl"]
+            operations.update_object(
+                session,
+                operations.ObjectSelector(uid=row.uid, record_type="instance"),
+                {"json_addl": metadata, "bstatus": payload["status"]},
+                actor=self.settings.tapdb_client_id,
+                dry_run=False,
+                expected_revision=payload["record_revision"],
+            )
+            return self._job_value(row)
 
 
 class ZebraDayClient:
@@ -923,8 +950,7 @@ class ZebraDayClient:
         else:
             job["status"] = "submitted"
             job["rendered_zpl"] = resolved["zpl_content"]
-        self.repository.finish_print_job(request_id, job)
-        return job
+        return self.repository.finish_print_job(request_id, job)
 
     def discover_printers(
         self,
