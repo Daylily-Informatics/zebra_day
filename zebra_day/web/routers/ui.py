@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 from collections import Counter
+from contextvars import copy_context
 from queue import Empty, Queue
 from threading import Thread
 from typing import Any
@@ -191,6 +192,16 @@ def printers_by_lab(request: Request, lab: str):
     return _templates(request).TemplateResponse(request, "modern/printers.html", context)
 
 
+@router.get("/printers/{lab}/{printer_euid}", response_class=HTMLResponse)
+def printer_recovery_page(request: Request, lab: str, printer_euid: str):
+    printer = _client(request).get_printer(printer_euid, lab=lab)
+    if printer is None:
+        raise HTTPException(404, "Printer is not registered in this lab")
+    context = get_modern_context(request, active_page="printers", printer=printer,
+                                 manifest=printer.device_manifest or {})
+    return _templates(request).TemplateResponse(request, "modern/printer_recovery.html", context)
+
+
 @router.get("/templates", response_class=HTMLResponse)
 def templates_page(request: Request):
     client = _client(request)
@@ -291,9 +302,11 @@ async def config_scan_stream(
             scans.pop(scan_id, None)
             events.put(None)
 
+    actor_context = copy_context()
+
     def stream():
         yield _sse({"kind": "init", "scan_id": scan_id, "total": 254})
-        thread = Thread(target=worker, name=f"zebra-day-scan-{scan_id}", daemon=True)
+        thread = Thread(target=actor_context.run, args=(worker,), name=f"zebra-day-scan-{scan_id}", daemon=True)
         thread.start()
         while True:
             try:

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import socket
+from uuid import UUID
 from typing import TYPE_CHECKING, Any, cast
 
 import typer
@@ -40,6 +42,8 @@ def _public_printer_payload(printer) -> dict[str, Any]:
 @printer_app.command("list")
 def list_printers(
     lab: str | None = typer.Option(None, "--lab", help="Filter printers by lab"),
+    serial: str | None = typer.Option(None, "--serial", help="Exact chassis serial"),
+    model: str | None = typer.Option(None, "--model", help="Part of the model name"),
     live: bool = typer.Option(False, "--live", help="Fetch current live printer state"),
     timeout: float = typer.Option(2.0, "--timeout", help="Live status timeout"),
 ) -> None:
@@ -47,6 +51,10 @@ def list_printers(
     client = ZebraDayClient.from_context()
     rows: list[dict[str, Any]] = []
     for printer in client.list_printers(lab):
+        if serial and printer.serial.casefold() != serial.strip().casefold():
+            continue
+        if model and model.strip().casefold() not in printer.model.casefold():
+            continue
         payload = _public_printer_payload(printer)
         if live and payload["ip_address"]:
             status = get_cached_status(payload["ip_address"], timeout=timeout)
@@ -134,6 +142,63 @@ def sync(
     ccyo_out.detail(f"Serial: {payload['serial'] or '-'}")
 
 
+def _show(value) -> None:
+    if get_context().json_mode:
+        ccyo_out.emit_json(value)
+    else:
+        ccyo_out.detail(json.dumps(value, indent=2, ensure_ascii=False))
+
+
+@printer_app.command("media")
+def media(printer_euid: str, lab: str = typer.Option(..., "--lab")) -> None:
+    """Read the printer and retain its timestamped loaded-media report."""
+    with cli_attribution_scope():
+        _show(ZebraDayClient.from_context().observe_printer(lab, printer_euid))
+
+
+@printer_app.command("capture")
+def capture(printer_euid: str, lab: str = typer.Option(..., "--lab")) -> None:
+    """Save the working settings for the registered serial."""
+    with cli_attribution_scope():
+        _show(ZebraDayClient.from_context().observe_printer(lab, printer_euid, capture=True))
+
+
+@printer_app.command("configurations")
+def configurations(printer_euid: str, lab: str = typer.Option(..., "--lab")) -> None:
+    """List saved configurations linked to this printer."""
+    _show(ZebraDayClient.from_context().repository.configurations(lab, printer_euid))
+
+
+@printer_app.command("compare")
+def compare(printer_euid: str, configuration_euid: str, lab: str = typer.Option(..., "--lab")) -> None:
+    """Compare a saved configuration with reported settings."""
+    with cli_attribution_scope():
+        _show(ZebraDayClient.from_context().compare_configuration(lab, printer_euid, configuration_euid))
+
+
+def _control(lab, printer_euid, action, request_id, configuration=None) -> None:
+    with cli_attribution_scope():
+        receipt = ZebraDayClient.from_context().operate_printer(
+            lab, printer_euid, action, request_id, configuration)
+    _show(receipt)
+    if receipt["status"] != "sent":
+        raise typer.Exit(code=1)
+
+
+@printer_app.command("restore")
+def restore(printer_euid: str, configuration_euid: str, lab: str = typer.Option(..., "--lab"),
+            request_id: UUID = typer.Option(..., "--request-id")) -> None:
+    """Send the saved device settings to this chassis. Reuse the request UUID for a retry."""
+    _control(lab, printer_euid, "restore", request_id, configuration_euid)
+
+
+@printer_app.command("calibrate")
+def calibrate(printer_euid: str, lab: str = typer.Option(..., "--lab"),
+              request_id: UUID = typer.Option(..., "--request-id")) -> None:
+    """Run printer calibration. The printer may feed blank labels."""
+    _control(lab, printer_euid, "calibrate", request_id)
+
+
 def register(registry: CommandRegistry, spec: CliSpec) -> None:
     _ = spec
     register_group_commands(
@@ -144,5 +209,11 @@ def register(registry: CommandRegistry, spec: CliSpec) -> None:
             ("list", list_printers, REQUIRED_JSON),
             ("scan", scan, REQUIRED_MUTATING_JSON),
             ("sync", sync, REQUIRED_MUTATING_JSON),
+            ("media", media, REQUIRED_MUTATING_JSON),
+            ("capture", capture, REQUIRED_MUTATING_JSON),
+            ("configurations", configurations, REQUIRED_JSON),
+            ("compare", compare, REQUIRED_MUTATING_JSON),
+            ("restore", restore, REQUIRED_MUTATING_JSON),
+            ("calibrate", calibrate, REQUIRED_MUTATING_JSON),
         ],
     )

@@ -1,6 +1,6 @@
 # Zebra Day documentation
 
-Version 10.1.10 documents how to read a print receipt in the GUI, interpret the printer's live fault flags and configure a hosted deployment's production status and source identity.
+Version 10.2.0 documents printer-reported media, serial-based discovery, saved configurations, recovery and printhead resolution. The operator and API guides also cover print receipts and hosted production identity.
 
 | Guide | Use it for |
 | --- | --- |

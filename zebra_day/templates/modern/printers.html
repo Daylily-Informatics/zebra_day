@@ -60,6 +60,8 @@
         <a href="/print" class="btn btn-outline btn-sm">Print Label</a>
     </div>
     {% if printers %}
+    <label class="form-label" for="fleet-search">Find by name, model, serial or printer ID</label>
+    <input id="fleet-search" class="form-control mb-md" type="search">
     <div class="table-container" style="box-shadow:none;">
         <table class="table">
             <thead>
@@ -75,7 +77,7 @@
                 {% for printer in printers %}
                 <tr>
                     <td>
-                        <strong>{{ printer.printer_name or printer.euid }}</strong>
+                        <a href="/printers/{{ printer.lab | urlencode }}/{{ printer.euid | urlencode }}"><strong>{{ printer.printer_name or printer.euid }}</strong></a>
                         <br><small class="text-muted">{{ printer.lab }}/{{ printer.euid }}</small>
                     </td>
                     <td>
@@ -142,6 +144,12 @@
 
 {% block extra_scripts %}
 <script>
+document.getElementById('fleet-search')?.addEventListener('input', (event) => {
+    const term = event.target.value.trim().toLowerCase();
+    document.querySelectorAll('.table tbody tr').forEach(row => {
+        row.hidden = !row.textContent.toLowerCase().includes(term);
+    });
+});
 const knownLabs = new Set({{ labs_json | default('[]') | safe }});
 
 document.getElementById('create-lab-form')?.addEventListener('submit', async (event) => {

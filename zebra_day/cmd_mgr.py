@@ -92,46 +92,18 @@ class ZebraPrinter:
     # -------------------------------------------------------------------------
 
     def get_host_identification(self, timeout: float = DEFAULT_TIMEOUT) -> dict | None:
-        """Query printer with ~HI command.
+        """Return model, firmware, native dots/mm and converted dots/inch."""
+        from zebra_day.hardware import host_identity
 
-        Returns dict with: model, firmware, dpi, memory, options
-        Returns None if printer unreachable or timeout.
-        """
-        response = self.send_command("~HI", timeout=timeout)
-        if not response:
-            return None
-
-        # Response format: "ZD420-203dpi ZPL,V84.20.21Z,8,8192KB,..."
-        # Strip any leading/trailing whitespace and STX/ETX chars
-        response = response.strip().strip("\x02\x03")
-        parts = [p.strip() for p in response.split(",")]
-        if len(parts) >= 4:
-            return {
-                "model": parts[0],
-                "firmware": parts[1],
-                "dpi": parts[2],
-                "memory": parts[3],
-                "options": parts[4] if len(parts) > 4 else "",
-            }
-        return None
+        reply = self.send_command("~HI", timeout=timeout)
+        return host_identity(reply) if reply else None
 
     def get_serial_number(self, timeout: float = DEFAULT_TIMEOUT) -> str | None:
-        """Query printer serial number with ~HQSN command."""
-        response = self.send_command("~HQSN", timeout=timeout)
-        if not response:
-            return None
+        """Return the hardware serial from a native ~HQSN response."""
+        from zebra_day.hardware import hardware_serial
 
-        # Response format varies, often: "SERIAL NUMBER\r\nXXXXXXXX\r\n"
-        response = response.strip().strip("\x02\x03")
-        lines = [ln.strip() for ln in response.replace("\r", "\n").split("\n") if ln.strip()]
-        for line in lines:
-            # Skip header lines
-            if "SERIAL" in line.upper():
-                continue
-            # Return first non-header line
-            if line:
-                return line
-        return response if response else None
+        reply = self.send_command("~HQSN", timeout=timeout)
+        return hardware_serial(reply) if reply else None
 
     def get_error_status(self, timeout: float = DEFAULT_TIMEOUT) -> dict | None:
         """Query error/warning status with ~HQES command.
@@ -240,6 +212,7 @@ class ZebraPrinter:
             "firmware": None,
             "model": None,
             "dpi": None,
+            "dots_per_mm": None,
             "error_status": None,
             "odometer": None,
             "host_status": None,
@@ -258,6 +231,7 @@ class ZebraPrinter:
             status["model"] = host_id.get("model")
             status["firmware"] = host_id.get("firmware")
             status["dpi"] = host_id.get("dpi")
+            status["dots_per_mm"] = host_id.get("dots_per_mm")
 
             # Query serial number
             serial = self.get_serial_number(timeout=timeout)

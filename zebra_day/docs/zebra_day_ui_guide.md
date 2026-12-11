@@ -18,10 +18,16 @@ Sign in at your organization's hosted Zebra Day URL. Dayhoff uses its login brok
 1. In **Config**, use **Add Lab Code** to create the site code. Opening `/printers/{lab}` for an unknown lab also offers a creation form. An existing lab can be opened directly.
 2. In the lab's **Printers** page, enter its printer network's first three IPv4 octets in **IP Stub**, without a trailing dot. Use the network assigned to the printers. The form's suggested value comes from the web service's local interface and may describe a different subnet.
 3. Start **Scan**. The hosted service checks addresses 1 through 254 on TCP 9100 for ZPL identification (`~HI`). The optional HTTP port enables an additional device-identification method for an address that did not return ZPL identification. The progress view shows addresses checked and matches.
-4. New discoveries are saved as `draft` printer records in that lab. Their initial display names can be IP addresses. Zebra Day records the observation and issues a printer EUID. When a known address is rediscovered in the same lab, Zebra Day preserves curated metadata and fills missing model or serial details.
+4. New discoveries are saved as `draft` printer records in that lab. Their initial display names can be IP addresses. Zebra Day records the observation and issues a printer EUID. A matching serial in the same lab keeps its original EUID and history when it moves to an available address. A conflicting serial or ambiguous registration stops reconciliation for that address. The native reply supplies the chassis model.
 5. Use the printer metadata API to set the display name, location, intended status (for example `active`) or default label profile. Include the printer's observed record revision. The [API guide](programatic_guide.md#edit-a-printer-or-template) gives the request shape.
 
 The fleet table shows saved records. To see whether a device replies now, use the live printer command from the routed runtime. Registration, a live device reply and a specific job's receipt answer different questions.
+
+## Read loaded labels and recover a printer
+
+Search the fleet by name, model, serial or issued ID and open the printer name. **Loaded labels** reads the device automatically and displays when its report was obtained. It also shows its configured action on head close. The service keeps the previous timestamp if it cannot read the printer.
+
+Use **Save current configuration** after the device feeds and prints correctly. Later, choose a saved version and **Compare with printer**. **Restore saved settings** writes the supported settings to the matched chassis. **Calibrate loaded labels** runs a physical feed and sensor calibration on demand. **Print card** produces the checklist for this chassis with its lab, serial, IP, available MACs and Zebra Day ID. A new spool of an existing label needs no scan or registration. [Printer and media setup](hardware_config_guide.md)
 
 ## Templates and previews
 

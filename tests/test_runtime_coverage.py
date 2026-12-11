@@ -85,7 +85,8 @@ def test_simulated_printer_serves_zpl_http_and_status_queries():
         assert host_id == {
             "model": "ZD620-203dpi <ZPL>",
             "firmware": "V84.20.21Z",
-            "dpi": "8",
+            "dots_per_mm": 8,
+            "dpi": 203.2,
             "memory": "8192KB",
             "options": "",
         }

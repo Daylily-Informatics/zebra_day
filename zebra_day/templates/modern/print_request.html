@@ -274,7 +274,8 @@ document.getElementById('print-form').addEventListener('submit', async (event) =
             const detail = typeof payload.detail === 'string' ? payload.detail : `HTTP ${response.status}`;
             showToast('error', 'Print request rejected', detail);
         } else {
-            const title = payload.status === 'dispatch_pending' ? 'Print dispatch pending' : 'Print outcome uncertain';
+            const title = payload.status === 'not_sent' ? 'Print not sent' :
+                payload.status === 'dispatch_pending' ? 'Print dispatch pending' : 'Print outcome uncertain';
             const detail = payload.status || `HTTP ${response.status}`;
             showPrintReceipt(requestId, title, `${detail}. Check the receipt before requesting another label.`, true, payload.job_euid);
             showToast('warning', title, detail);

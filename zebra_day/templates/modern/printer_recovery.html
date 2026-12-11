@@ -1,0 +1,148 @@
+{% extends "modern/base.html" %}
+{% block title %}{{ printer.printer_name or printer.euid }} · Zebra Day{% endblock %}
+{% block content %}
+<div class="page-header">
+  <a href="/printers/{{ printer.lab | urlencode }}">‹ {{ printer.lab }} printers</a>
+  <h1 class="page-title">{{ printer.printer_name or printer.euid }}</h1>
+  <p>{{ printer.model }} · SN {{ printer.serial or "unknown" }} · {{ printer.euid }} · {{ printer.ip_address }}</p>
+</div>
+<section class="card mb-lg">
+  <div class="card-header"><h2 class="card-title">Loaded labels</h2><button class="btn btn-outline" id="refresh">Read printer</button></div>
+  <p id="when"></p>
+  <table class="table"><tbody id="media"></tbody></table>
+  <p class="text-muted">Calibration can measure length along the feed path on gap or marked labels. A head-close action of FEED advances to the next label. The printer does not count the labels left on the spool.</p>
+</section>
+<section class="card mb-lg">
+  <div class="card-header"><h2 class="card-title">Saved configurations</h2><button class="btn btn-outline" id="capture">Save current configuration</button></div>
+  <label for="configurations" class="form-label">Configuration for this serial</label>
+  <select class="form-control" id="configurations"></select>
+  <div class="mt-md">
+    <button class="btn btn-outline" id="compare" disabled>Compare with printer</button>
+    <button class="btn btn-outline" id="restore" disabled>Restore saved settings</button>
+    <button class="btn btn-outline" id="calibrate">Calibrate loaded labels</button>
+  </div>
+  <div id="comparison" class="mt-md"></div>
+</section>
+<section class="card mb-lg" id="network-card">
+  <div class="card-header"><h2 class="card-title">Network recovery card</h2><button class="btn btn-outline" type="button" onclick="window.print()">Print card</button></div>
+  <p><strong>{{ printer.printer_name or printer.euid }}</strong> · Lab {{ printer.lab }} · ID {{ printer.euid }} · SN {{ printer.serial }} · {{ printer.model }} · {{ printer.ip_address }}</p>
+  <p id="macs">Interfaces {% for name, mac in (manifest.get('network') or {}).get('interface_macs', {}).items() %}{{ name }} {{ mac }} {% else %}unknown{% endfor %}</p>
+  <ol><li>Match the serial on the chassis. Connect Ethernet or use the model's panel or an authorized USB setup station to restore its network connection.</li>
+  <li>Use the site's approved address or DHCP reservation for this interface. Record the MAC from the printer's network label if the interface is missing above.</li>
+  <li>Open the lab in Zebra Day. Scan the routed subnet. Find this serial and its existing ID.</li>
+  <li>Open the printer, compare its saved configuration and restore the required working settings. Load labels and position the guides and sensor. If a single feed skips labels, calibrate.</li></ol>
+</section>
+<style media="print">
+body * {visibility:hidden} #network-card, #network-card * {visibility:visible}
+#network-card {position:absolute; inset:0 auto auto 0; padding:1em; width:100%}
+#network-card button {display:none}
+</style>
+<p id="receipt" role="status" aria-live="polite"></p>
+{% endblock %}
+{% block extra_scripts %}
+<script>
+const byId = id => document.getElementById(id);
+const lab = {{ printer.lab | tojson }};
+const printer = {{ printer.euid | tojson }};
+const base = '/api/v1/labs/' + encodeURIComponent(lab) + '/printers/' + encodeURIComponent(printer);
+const previous = {{ (manifest.get('loaded_media') or {}) | tojson }};
+const hardware = {{ (manifest.get('hardware') or {}) | tojson }};
+const labels = {
+  reported_length_mm: 'Reported length along feed (mm)', reported_length_dots: 'Reported length (dots)',
+  configured_print_width_dots: 'Configured print width (dots)', tracking: 'Media tracking',
+  sensor: 'Sensor selection', sensor_type: 'Sensor type', thermal_method: 'Configured print method',
+  paper_out: 'Media out', ribbon_out: 'Ribbon out', head_close_action: 'On head close',
+  power_up_action: 'On power-up', dots_per_mm: 'Printhead density (dots/mm)', dpi: 'Printhead density (dpi)'
+};
+function cell(row, element, value) {
+  const c = document.createElement(element);
+  c.textContent = value ?? 'Unknown';
+  row.append(c);
+}
+function showMedia(media, identity, at) {
+  byId('when').textContent = at ? 'Last read ' + new Date(at).toLocaleString() : 'No saved observation';
+  const target = byId('media');
+  target.replaceChildren();
+  const values = {...media, ...identity};
+  for (const [key, label] of Object.entries(labels)) {
+    const row = target.insertRow();
+    cell(row, 'th', label);
+    const v = values[key];
+    cell(row, 'td', v === true ? 'Yes' : v === false ? 'No' : v);
+  }
+}
+async function api(path, options = {}) {
+  const r = await fetch(base + path, options);
+  const value = await r.json();
+  if (!r.ok) throw new Error(typeof value.detail === 'string' ? value.detail : r.statusText);
+  return value;
+}
+const post = {method: 'POST'};
+async function observe() {
+  const value = await api('/media', post);
+  showMedia(value.media, value.identity, value.observed_at);
+}
+async function saved() {
+  const list = await api('/configurations');
+  const options = byId('configurations');
+  options.replaceChildren();
+  for (const c of list) {
+    options.add(new Option(new Date(c.observed_at).toLocaleString() + ' · ' + c.configuration_euid,
+                          c.configuration_euid));
+  }
+  if (!list.length) options.add(new Option('No configuration saved', ''));
+  byId('restore').disabled = byId('compare').disabled = !list.length;
+}
+async function capture() {
+  const value = await api('/configurations', post);
+  showMedia(value.media, value.identity, value.observed_at);
+  const macs = Object.entries(value.network.interface_macs);
+  byId('macs').textContent = 'Interfaces ' + (macs.map(([k,v])=> k + ' ' + v).join(', ') || 'unknown');
+  await saved();
+  byId('receipt').textContent = 'Saved configuration ' + value.configuration_euid;
+}
+async function compare() {
+  const id = byId('configurations').value;
+  const v = await api('/configurations/' + encodeURIComponent(id) + '/compare', post);
+  const table = document.createElement('table');
+  table.className = 'table';
+  const header = table.insertRow();
+  ['Setting', 'Saved', 'Current', 'Restore'].forEach(h => cell(header, 'th', h));
+  for (const [name, f] of Object.entries(v.fields)) {
+    const row = table.insertRow();
+    [name.replaceAll('_', ' '), f.saved, f.current, f.can_restore ? 'Included' : 'Observed only']
+      .forEach(item => cell(row, 'td', item));
+  }
+  byId('comparison').replaceChildren(table);
+}
+async function operate(action) {
+  const configuration = action === 'restore' ? byId('configurations').value : null;
+  const prompt = action === 'restore' ? 'Apply the supported settings in ' + configuration +
+    ' to this serial and save the printer configuration?' : 'Calibrate this printer now? It may feed several blank labels.';
+  if (!window.confirm(prompt)) return;
+  const key = [base, action, configuration].join('/');
+  let id = sessionStorage.getItem(key) || crypto.randomUUID();
+  sessionStorage.setItem(key, id);
+  const v = await api('/operations', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({action, request_id:id, configuration_euid:configuration})});
+  byId('receipt').textContent = v.status + ' · ' + v.detail + ' · ' + v.operation_euid;
+  if (['sent','not_sent'].includes(v.status)) sessionStorage.removeItem(key);
+}
+function run(fn) {
+  return async function(event) {
+    const button = event?.currentTarget;
+    if (button) button.disabled = true;
+    try { await fn(); }
+    catch (e) { byId('receipt').textContent = e.message; }
+    finally { if (button) button.disabled = false; }
+  };
+}
+for (const [id, fn] of Object.entries({refresh:observe, capture, compare,
+    restore:()=>operate('restore'), calibrate:()=>operate('calibrate')})) {
+  byId(id).addEventListener('click', run(fn));
+}
+showMedia(previous, hardware, previous.observed_at);
+run(observe)();
+run(saved)();
+</script>
+{% endblock %}

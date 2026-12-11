@@ -40,7 +40,7 @@ class PrinterProfile:
     model: str = "ZD620-203dpi ZPL"
     serial: str = "SIM1001"
     firmware: str = "V84.20.21Z"
-    dpi: str = "8"
+    dots_per_mm: int = 8
     memory: str = "8192KB"
     label_count: int = 12345
     total_inches: int = 50000
@@ -69,25 +69,23 @@ class _ZplHandler(socketserver.StreamRequestHandler):
 
     def handle(self) -> None:  # noqa: C901
         profile: PrinterProfile = self.server._profile  # type: ignore[attr-defined]
-        try:
-            data = self.request.recv(4096)
-        except OSError:
-            return
-        if not data:
-            return
-        cmd = data.decode(errors="ignore").strip()
-        response = _build_zpl_response(cmd, profile)
-        if response is not None:
+        while True:
             try:
+                data = self.request.recv(4096)
+                if not data:
+                    return
+                response = _build_zpl_response(data.decode(errors="ignore").strip(), profile)
+                if response is None:
+                    return
                 self.request.sendall(response.encode())
             except OSError:
-                pass
+                return
 
 
 def _build_zpl_response(cmd: str, p: PrinterProfile) -> str | None:
     """Return the response string for a ZPL command, or None if unknown."""
     if cmd == "~HI":
-        return f"\x02{p.model},{p.firmware},{p.dpi},{p.memory}\r\n\x03"
+        return f"\x02{p.model},{p.firmware},{p.dots_per_mm},{p.memory}\r\n\x03"
     if cmd == "~HQSN":
         return f"\x02SERIAL NUMBER\r\n{p.serial}\r\n\x03"
     if cmd == "~HQES":
@@ -111,7 +109,11 @@ def _build_zpl_response(cmd: str, p: PrinterProfile) -> str | None:
             f"Model: {p.model}\r\n"
             f"Serial: {p.serial}\r\n"
             f"Firmware: {p.firmware}\r\n"
-            f"DPI: {p.dpi}\r\n"
+            f"Resolution: {p.dots_per_mm} dots/mm\r\n"
+            "GAP/NOTCH           MEDIA TYPE\r\n"
+            "0240                LABEL LENGTH\r\n"
+            "0800                PRINT WIDTH\r\n"
+            "CALIBRATION         HEAD CLOSE\r\n"
             f"Memory: {p.memory}\r\n"
             f"Label Count: {p.label_count}\r\n\x03"
         )

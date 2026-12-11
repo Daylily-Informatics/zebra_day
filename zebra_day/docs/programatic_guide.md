@@ -98,6 +98,20 @@ with ZebraDayApiClient(os.environ["ZEBRA_URL"], api_key=os.environ["ZEBRA_TOKEN"
     )
 ```
 
+## Chassis, media and saved configurations
+
+Use an operator session or fleet-management credential at the authenticated service. Scope the following routes to `/api/v1/labs/{lab}/printers/{printer_euid}`. All issued object IDs come from the service.
+
+| Action | HTTP | CLI under `zday printer` |
+| --- | --- | --- |
+| Read and retain the live media observation | `POST /media` | `media PRINTER --lab LAB` |
+| Save a versioned baseline with device identity and observed fields | `POST /configurations` | `capture PRINTER --lab LAB` |
+| List versions for this chassis | `GET /configurations` | `configurations PRINTER --lab LAB` |
+| Compare one baseline with the live device | `POST /configurations/{configuration_euid}/compare` | `compare PRINTER CONFIGURATION --lab LAB` |
+| Restore a baseline or calibrate the loaded labels | `POST /operations` | `restore PRINTER CONFIGURATION --lab LAB --request-id UUID` or `calibrate PRINTER --lab LAB --request-id UUID` |
+
+The operation body takes `action`, `request_id`, and, for restore, `configuration_euid`. On a transport interruption, repeat the identical request with the same UUID for its retained receipt. The service sends the command only for its original claim. The statuses are `dispatch_pending`, `sent`, `not_sent` and `dispatch_unknown`. Use the CLI's normal runtime configuration and write attribution. Filter the lab printer collection by exact `serial` or partial `model`, also available as `printer list --serial` and `--model`. Use the reported serial when identifying one chassis.
+
 ## Discovery, rendering and application integrations
 
 - `POST /api/v1/labs` creates a lab with a `lab` code and optional `display_name` and `description`. `POST /api/v1/labs/{lab}/discover` accepts `ip_stub`, optional `scan_wait` in seconds, and an optional `scan_http_port`. This scan runs on the server and writes discovered records and observations.

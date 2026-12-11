@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib
 import json
-import tomllib
+from importlib.metadata import requires
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
@@ -20,6 +20,7 @@ from cli_core_yo.runtime import get_context
 
 from zebra_day import paths as xdg
 from zebra_day.logging_config import get_logger
+from zebra_day.recovery import RecoveryRepository, PrinterRecovery
 from zebra_day.printer_protocol import (
     build_zpl,
     discover_printers,
@@ -77,9 +78,6 @@ ZEBRA_DAY_TYPE_CATEGORIES = {
     "template": "labels",
     "print-job": "printing",
 }
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-
-
 def _utcnow() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -96,9 +94,8 @@ def _timestamp_slug() -> str:
     return datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
 
 
-def _pyproject_dependency_version(dependency_name: str) -> str:
-    data = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    for dependency in data["project"]["dependencies"]:
+def _declared_dependency_version(dependency_name: str) -> str:
+    for dependency in requires("zebra-day") or []:
         if dependency.startswith(f"{dependency_name}=="):
             return str(dependency.split("==", 1)[1])
         if dependency.startswith(f"{dependency_name} @ ") and "@" in dependency:
@@ -106,7 +103,7 @@ def _pyproject_dependency_version(dependency_name: str) -> str:
     raise RuntimeError(f"Missing pinned dependency: {dependency_name}")
 
 
-_DAYLILY_TAPDB_VERSION = _pyproject_dependency_version("daylily-tapdb")
+_DAYLILY_TAPDB_VERSION = _declared_dependency_version("daylily-tapdb")
 
 
 def _tapdb_import(module_name: str):
@@ -219,6 +216,12 @@ class FleetRepository(Protocol):
     def get_printer(self, lab: str, printer_id: str) -> PrinterRecord | None: ...
     def get_printer_by_euid(self, printer_euid: str) -> PrinterRecord | None: ...
     def upsert_printer(self, printer: PrinterRecord) -> PrinterRecord: ...
+    def reconcile_discovery(self, lab: str, payload: dict) -> PrinterRecord: ...
+    def retain_observation(self, printer: PrinterRecord, observation: dict, *, capture: bool) -> dict: ...
+    def configurations(self, lab: str, printer_euid: str) -> list[dict]: ...
+    def configuration(self, lab: str, printer_euid: str, snapshot: str) -> dict: ...
+    def claim_control(self, printer: PrinterRecord, request_id: str, action: str, snapshot: str | None) -> tuple: ...
+    def finish_control(self, printer: PrinterRecord, request_id: str, state: str, detail: str) -> dict: ...
     def list_templates(self) -> list[dict[str, Any]]: ...
     def get_template(self, template_name: str) -> dict[str, Any] | None: ...
     def upsert_template(
@@ -238,7 +241,7 @@ class FleetRepository(Protocol):
     def finish_print_job(self, request_id: str, payload: dict[str, Any]) -> dict: ...
 
 
-class TapDBFleetRepository:
+class TapDBFleetRepository(RecoveryRepository):
     """TapDB-backed fleet repository."""
 
     def __init__(self, settings: ZebraDaySettings) -> None:
@@ -353,56 +356,63 @@ class TapDBFleetRepository:
         bstatus: str = "active",
         expected_revision: int | None = None,
     ) -> dict[str, Any]:
+        with self._session(commit=True) as session:
+            return self._upsert_in_session(
+                session, template_code=template_code, subtype=subtype, name=name, payload=payload,
+                bstatus=bstatus, expected_revision=expected_revision,
+            )
+
+    def _upsert_in_session(self, session, *, template_code, subtype, name, payload, bstatus,
+                           expected_revision):
         from daylily_tapdb.revisions import RevisionConflict
 
-        with self._session(commit=True) as session:
-            existing = (
-                session.query(self._generic_instance)
-                .filter(
-                    self._generic_instance.category == ZEBRA_DAY_TYPE_CATEGORIES[subtype],
-                    self._generic_instance.type == subtype,
-                    self._generic_instance.subtype == "generic",
-                    self._generic_instance.name == name,
-                    self._generic_instance.is_deleted.is_(False),
-                )
-                .first()
+        existing = (
+            session.query(self._generic_instance)
+            .filter(
+                self._generic_instance.category == ZEBRA_DAY_TYPE_CATEGORIES[subtype],
+                self._generic_instance.type == subtype,
+                self._generic_instance.subtype == "generic",
+                self._generic_instance.name == name,
+                self._generic_instance.is_deleted.is_(False),
             )
-            if existing is None:
-                if expected_revision is not None:
-                    raise RevisionConflict(
-                        f"{subtype} changed since it was read; reread before updating"
-                    )
-                self._template_for_code(session, template_code)
-                existing = self._instance_factory.create_instance(
-                    session=session,
-                    template_code=template_code,
-                    name=name,
-                    properties={
-                        key: value for key, value in payload.items() if key != "record_revision"
-                    },
-                )
-            elif expected_revision is None:
+            .first()
+        )
+        if existing is None:
+            if expected_revision is not None:
                 raise RevisionConflict(
-                    f"existing {subtype} requires its observed record_revision"
+                    f"{subtype} changed since it was read; reread before updating"
                 )
-            operations = _tapdb_import("daylily_tapdb.services.object_operations")
-            revision = (
-                expected_revision if expected_revision is not None else existing.record_revision
+            self._template_for_code(session, template_code)
+            existing = self._instance_factory.create_instance(
+                session=session,
+                template_code=template_code,
+                name=name,
+                properties={
+                    key: value for key, value in payload.items() if key != "record_revision"
+                },
             )
-            stored_payload = {key: value for key, value in payload.items() if key != "record_revision"}
-            operations.update_object(
-                session,
-                operations.ObjectSelector(uid=existing.uid, record_type="instance"),
-                {"json_addl": stored_payload, "bstatus": bstatus},
-                actor=self.settings.tapdb_client_id,
-                dry_run=False,
-                expected_revision=revision,
+        elif expected_revision is None:
+            raise RevisionConflict(
+                f"existing {subtype} requires its observed record_revision"
             )
+        operations = _tapdb_import("daylily_tapdb.services.object_operations")
+        revision = (
+            expected_revision if expected_revision is not None else existing.record_revision
+        )
+        stored_payload = {key: value for key, value in payload.items() if key != "record_revision"}
+        operations.update_object(
+            session,
+            operations.ObjectSelector(uid=existing.uid, record_type="instance"),
+            {"json_addl": stored_payload, "bstatus": bstatus},
+            actor=self.settings.tapdb_client_id,
+            dry_run=False,
+            expected_revision=revision,
+        )
 
-            stored = dict(existing.json_addl or {})
-            stored["euid"] = _clean(getattr(existing, "euid", ""))
-            stored["record_revision"] = existing.record_revision
-            return stored
+        stored = dict(existing.json_addl or {})
+        stored["euid"] = _clean(getattr(existing, "euid", ""))
+        stored["record_revision"] = existing.record_revision
+        return stored
 
     def list_labs(self) -> list[str]:
         with self._session(commit=False) as session:
@@ -704,7 +714,7 @@ class TapDBFleetRepository:
             return self._job_value(row)
 
 
-class ZebraDayClient:
+class ZebraDayClient(PrinterRecovery):
     """Direct TapDB client used by the zebra_day service and admin tooling."""
 
     def __init__(
@@ -891,6 +901,7 @@ class ZebraDayClient:
             copies=copies,
             **fields,
         )
+        self.observe_for_print(lab, printer_euid)
         try:
             for _ in range(int(copies)):
                 send_zpl_code(resolved["zpl_content"], resolved["printer_ip"])
@@ -918,12 +929,14 @@ class ZebraDayClient:
         return self.print_label(**kwargs)
 
     def tracked_print_job(self, request_id, *, lab, printer_euid, label_zpl_style,
-                          zpl_content, copies, client_ip, **fields):
+                          zpl_content, copies, client_ip, private_label_key=None, media_observed=False, **fields):
         from daylily_tapdb.revisions import RevisionConflict
 
         require_write_attribution()
         intent = {"lab": lab, "printer_euid": printer_euid, "label_zpl_style": label_zpl_style,
                   "zpl_content": zpl_content, "copies": copies, "fields": fields}
+        if private_label_key:
+            intent["private_label_key"] = private_label_key
         retained = self.repository.get_print_job(request_id)
         if retained is not None:
             if retained.get("intent") != intent:
@@ -942,6 +955,14 @@ class ZebraDayClient:
             raise RevisionConflict("Print request ID belongs to a different label")
         if not created:
             return job
+        from zebra_day.hardware import ChassisConflict
+
+        if not media_observed:
+            try:
+                self.observe_for_print(lab, printer_euid)
+            except ChassisConflict:
+                job["status"] = "not_sent"
+                return self.repository.finish_print_job(request_id, job)
         try:
             for _ in range(copies):
                 send_zpl_code(resolved["zpl_content"], resolved["printer_ip"])
@@ -974,120 +995,13 @@ class ZebraDayClient:
             scan_http_port=scan_http_port,
             progress_callback=progress_callback,
         ):
-            existing = self.repository.get_printer(lab, payload["printer_id"])
-            if existing is None:
-                record = PrinterRecord(
-                    printer_id=_clean(payload.get("printer_id")),
-                    lab=lab,
-                    ip_address=_clean(payload.get("ip_address")),
-                    printer_name=_clean(payload.get("printer_name")),
-                    manufacturer="zebra",
-                    model=_clean(payload.get("model")),
-                    serial=_clean(payload.get("serial")),
-                    notes=_clean(payload.get("notes")),
-                    status="draft",
-                    discovery_source=_clean(payload.get("notes")),
-                )
-            else:
-                merged = existing.to_payload()
-                merged["printer_euid"] = _clean(merged.get("euid", ""))
-                if not _clean(merged.get("model")):
-                    merged["model"] = _clean(payload.get("model"))
-                if not _clean(merged.get("serial")):
-                    merged["serial"] = _clean(payload.get("serial"))
-                merged["discovery_source"] = _clean(payload.get("notes"))
-                record = PrinterRecord.from_payload(merged)
-
-            stored = self.repository.upsert_printer(record)
-            self.repository.record_observation(
-                {
-                    "lab": lab,
-                    "printer_id": stored.printer_id,
-                    "ip_address": stored.ip_address,
-                    "model": stored.model,
-                    "serial": stored.serial,
-                    "source": stored.discovery_source or "zpl",
-                    "observed_at": _utcnow(),
-                }
-            )
+            stored = self.repository.reconcile_discovery(lab, payload)
             found.append(stored)
         return found
 
     def sync_printer_metadata(self, printer_euid: str, lab: str) -> PrinterRecord:
-        require_write_attribution()
-        printer = self.repository.get_printer_by_euid(printer_euid)
-        if printer is None:
-            raise KeyError(f"Printer not found: {lab}/{printer_euid}")
-        if printer.lab != lab:
-            raise KeyError(f"Printer not found: {lab}/{printer_euid}")
-
-        from zebra_day.cmd_mgr import ZebraPrinter
-
-        observed: dict[str, Any] = {
-            "lab": lab,
-            "printer_id": printer.printer_id,
-            "printer_euid": printer_euid,
-            "ip_address": printer.ip_address,
-        }
-        try:
-            device = ZebraPrinter(printer.ip_address, port=9100)
-            host = (
-                device.get_host_identification(timeout=self.settings.default_scan_wait_seconds)
-                or {}
-            )
-            serial = device.get_serial_number(timeout=self.settings.default_scan_wait_seconds) or ""
-            observed.update(
-                {
-                    "model": _clean(host.get("model")),
-                    "serial": _clean(serial),
-                    "observed_at": _utcnow(),
-                    "source": "sync",
-                }
-            )
-            self.repository.record_observation(observed)
-        except Exception as exc:
-            self.repository.record_drift(
-                {
-                    "lab": lab,
-                    "printer_id": printer.printer_id,
-                    "printer_euid": printer_euid,
-                    "observed_at": _utcnow(),
-                    "reason": str(exc),
-                }
-            )
-            raise
-
-        payload = printer.to_payload()
-        payload["printer_euid"] = _clean(payload.get("euid", ""))
-        if not _clean(payload.get("model")):
-            payload["model"] = observed.get("model", "")
-        elif observed.get("model") and payload["model"] != observed["model"]:
-            self.repository.record_drift(
-                {
-                    "lab": lab,
-                    "printer_id": printer.printer_id,
-                    "printer_euid": printer_euid,
-                    "field": "model",
-                    "curated_value": payload["model"],
-                    "observed_value": observed["model"],
-                    "observed_at": observed["observed_at"],
-                }
-            )
-        if not _clean(payload.get("serial")):
-            payload["serial"] = observed.get("serial", "")
-        elif observed.get("serial") and payload["serial"] != observed["serial"]:
-            self.repository.record_drift(
-                {
-                    "lab": lab,
-                    "printer_id": printer.printer_id,
-                    "printer_euid": printer_euid,
-                    "field": "serial",
-                    "curated_value": payload["serial"],
-                    "observed_value": observed["serial"],
-                    "observed_at": observed["observed_at"],
-                }
-            )
-        return self.repository.upsert_printer(PrinterRecord.from_payload(payload))
+        self.observe_printer(lab, printer_euid)
+        return self.get_printer(printer_euid, lab=lab)
 
     def update_printer_metadata(
         self, lab: str, printer_euid: str, *, expected_revision: int, **changes: Any
@@ -1105,6 +1019,12 @@ class ZebraDayClient:
             raise KeyError(f"Printer not found: {lab}/{printer_euid}")
         if printer.lab != lab:
             raise KeyError(f"Printer not found: {lab}/{printer_euid}")
+        editable = {"printer_name", "lab_location", "manufacturer", "label_profiles",
+                    "default_label_profile", "print_method", "notes", "lsmc_euid", "state", "status"}
+        reserved = changes.keys() - editable
+        if reserved:
+            raise ValueError("Hardware identity and address come from discovery. "
+                             "Unsupported metadata fields: " + ", ".join(sorted(reserved)))
         payload = printer.to_payload()
         payload.update({key: value for key, value in changes.items() if value is not None})
         payload["printer_euid"] = _clean(payload.get("euid", ""))
@@ -1186,18 +1106,34 @@ class ZebraDayApiClient:
             )
         )
 
-    def list_printers(self, lab: str | None = None) -> list[PrinterRecord]:
+    def list_printers(self, lab: str | None = None, *, serial: str | None = None,
+                      model: str | None = None) -> list[PrinterRecord]:
         if lab is None:
-            printers: list[PrinterRecord] = []
-            for item in self.list_labs():
-                printers.extend(self.list_printers(item))
-            return printers
-        rows = self._json("GET", f"/api/v1/labs/{lab}/printers")
+            return [printer for name in self.list_labs()
+                    for printer in self.list_printers(name, serial=serial, model=model)]
+        params = {k: v for k, v in {"serial": serial, "model": model}.items() if v}
+        rows = self._json("GET", f"/api/v1/labs/{lab}/printers", params=params)
         return [PrinterRecord.from_payload(item) for item in rows]
 
     def get_printer(self, printer_euid: str, lab: str) -> PrinterRecord:
         payload = self._json("GET", f"/api/v1/labs/{lab}/printers/{printer_euid}")
         return PrinterRecord.from_payload(payload)
+
+    def observe_printer(self, lab: str, printer_euid: str, *, capture: bool = False) -> dict:
+        path = "configurations" if capture else "media"
+        return self._json("POST", f"/api/v1/labs/{lab}/printers/{printer_euid}/{path}")
+
+    def configurations(self, lab: str, printer_euid: str) -> list[dict]:
+        return self._json("GET", f"/api/v1/labs/{lab}/printers/{printer_euid}/configurations")
+
+    def compare_configuration(self, lab: str, printer_euid: str, configuration_euid: str) -> dict:
+        return self._json("POST", f"/api/v1/labs/{lab}/printers/{printer_euid}/configurations/{configuration_euid}/compare")
+
+    def operate_printer(self, lab: str, printer_euid: str, action: str, request_id,
+                        configuration_euid: str | None = None) -> dict:
+        return self._json("POST", f"/api/v1/labs/{lab}/printers/{printer_euid}/operations",
+                          json={"action": action, "request_id": str(request_id),
+                                "configuration_euid": configuration_euid})
 
     def update_printer_metadata(
         self, lab: str, printer_euid: str, *, expected_revision: int, **changes: Any

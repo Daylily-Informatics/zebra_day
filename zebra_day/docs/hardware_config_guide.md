@@ -4,16 +4,40 @@ Zebra Day sends Zebra Programming Language (ZPL) to a network printer on TCP por
 
 ## Put a printer on the service network
 
-1. Configure the printer's network interface using the procedure for its model. Give it a stable address through an administrator-managed DHCP reservation or static address. Discovery associates an address with a lab, so an address change can create a new candidate on the next scan.
+1. Configure the printer's network interface using the procedure for its model. Give it a stable address through an administrator-managed DHCP reservation or static address. The printer must regain an address that the service can route to. In the same lab a native serial match can move the registered device to a free address and retain its printer ID.
 2. Identify the process doing the sending. Hosted jobs need connectivity from Zebra Day. The SDK's direct `print_label` method needs connectivity from the calling computer. The [operations guide](hosted_operations.md) describes the private route used by a hosted deployment.
 3. Create or open the lab and use its **Discovery** form. ZPL identification on port 9100 is sufficient for the hosted workflow. An optional HTTP probe can add a responding web endpoint as a draft even when its printer identity is unverified. Leave the HTTP port empty for ZPL-only discovery.
-4. Match the resulting device address, model and serial (when reported) to the physical printer before assigning a display name, location and default label profile. Use the printer's own controls or its authorized administration interface for device settings.
+4. Match the resulting device address, model and serial (when reported) to the physical printer before assigning a display name, location and default label profile. Open the printer and select **Save current configuration** after it is working. Print its network recovery card and keep it beside the chassis.
 
-## Match stock to the device and template
+## What the printer knows when labels are loaded
 
-Direct-thermal stock uses a heat-sensitive surface. Thermal-transfer stock uses a compatible ribbon. Select the mode and media sensing supported by the printer and fitted stock. Follow the model guide for loading the roll, setting print width and calibrating the gap or black-mark sensor after a stock change.
+Load the blank labels, position the guides and sensor, and close the printhead. A repeat supply needs no barcode, SKU entry or software action. Opening a printer in the fleet GUI reads it. A new Zebra Day print request also reads an identified printer before dispatch. TapDB keeps the last completed observation with its UTC timestamp. An idle printer does not push a lid-close event to the service.
 
-Template coordinates are in dots. A two-inch label is 406 dots wide at 203 dpi and 600 dots wide at 300 dpi. Match template geometry, printable width, orientation and stock dimensions. Desktop labels, tube labels with a round end, and narrow plate strips can require different layouts on the same printer. A PNG preview shows the rendered content. Physical alignment and barcode readability also depend on the stock and hardware.
+| What Zebra Day shows | What the value means |
+| --- | --- |
+| Reported length along the feed path | The printer's current label length in dots, converted using the actual head density. On indexed stock, calibration can measure label length and register the next gap or mark. A FEED head-close action advances to the next registration point. A prior format can influence the reported value. |
+| Media tracking and sensor selection | The printer reports its active tracking mode and, where available, which sensor it is using. GAP/NOTCH describes how it finds the next label. It does not supply a measured gap width. |
+| Media out and ribbon out | Flags from the point-in-time host-status reply. An absent or incomplete reply leaves the corresponding flags unknown. |
+| Configured print method and width | The device reports thermal-transfer or direct-thermal configuration and its print width in dots. Physical label width, adhesive, material and supplier SKU require other information. |
+| Labels left | These models provide no exact count of the blank labels remaining. A lifetime odometer counts printed labels. A batch counter counts items in a print job. A partially used spool can be fitted at any time. |
+
+Use **Calibrate loaded labels** when a changed size fails to index or labels skip. The printer may feed several blank labels. With continuous stock calibration adjusts sensors and the print format supplies the length. Once the printer is ready, **Read printer** updates its recorded observation. [Zebra calibration commands](https://docs.zebra.com/us/en/printers/software/zpl-pg/c-zpl-adv-techn-advanced-techniques/r-zpl-adv-techn-calibration-media-feed-commands.html) · [Head-close actions](https://docs.zebra.com/us/en/printers/software/zpl-pg/c-zpl-zpl-commands/r-zpl-mf.html) · [Printer odometer](https://docs.zebra.com/us/en/printers/software/zpl-pg/c-sgd-commands-from-a-to-d/r-sgd-odometer-total-label-count.html)
+
+## Artwork and printhead resolution
+
+Zebra's host identification reports **dots per millimeter**. At 8 dots/mm the conversion is 203.2 dpi. At 12 dots/mm it is 304.8 dpi. A two-inch artwork width rounds to 406 and 610 dots on those respective heads. A marketed 300-class head can report 12 dots/mm. The printer's model string is retained verbatim. [Zebra host identification](https://docs.zebra.com/us/en/printers/software/zpl-pg/c-zpl-zpl-commands/r-zpl-hi.html)
+
+Keep artwork dimensions, orientation and application offsets in the template. A physical printer may have a separate mechanical top or left offset. The private-label renderer uses the observed density for a serial-identified printer and leaves its calibrated geometry alone when tracking gaps or marks. A raw or shared ZPL template controls its own commands. A template containing `^PW` or `^LL` can change reported geometry. On a narrow label compare the feed direction with the drawing before interpreting its short side as feed length.
+
+## Recover a reset printer
+
+1. Match the chassis sticker serial to the record or its printed recovery card. A model number identifies a family. Use a serial to identify an individual physical printer in the lab. The manufacturer also accepts serial numbers for service and warranty lookups. [Zebra Support](https://support.zebra.com/)
+2. Restore physical network connectivity using Ethernet, the model's panel or a USB-connected Zebra setup station. Use the site's approved IP and reservation for the active interface. The network owner can use the wired or wireless MAC captured on the card. A factory reset can erase Wi-Fi credentials. Obtain them from the site owner.
+3. If the address changed, open the lab and run discovery from its routed network. Zebra Day matches a reported serial in that lab and keeps its issued ID and history. A conflicting serial at an occupied address requires reconciliation. An HTTP-only observation cannot replace a verified chassis.
+4. Open the printer, choose a saved configuration and **Compare with printer**. **Restore saved settings** applies the supported captured settings after the live model, serial and head density match. The API records a request UUID. A completed socket write produces a `sent` receipt. If delivery is uncertain, retain the UUID and inspect the printer before issuing a new instruction.
+5. Load the physical labels and ribbon as appropriate. Align the sensor, then feed one label. If it skips labels, request calibration and read the printer once it is ready.
+
+The snapshot records available tracking, sensor selection, print method, mode, darkness, speed, feed actions and mechanical offsets. The ZT230, ZD421 and ZD621 can restore a reported transmissive or reflective selection. A GK420t AUTO selection is displayed as observed. Restore encodes the supported values as device commands and saves the current printer configuration using `^JUS`. This save also persists other active settings covered by the printer's save operation. Sensed length, configured width, unsupported settings, networking, passwords and downloaded files are outside the replayed fields. A supported printer can separately delete named downloaded objects such as graphics, fonts and stored formats with `^ID`. Zebra Day recovery does not delete these objects. [Zebra object deletion](https://docs.zebra.com/us/en/printers/software/zpl-pg/c-zpl-zpl-commands/r-zpl-id.html)
 
 ## What a status reply means
 
