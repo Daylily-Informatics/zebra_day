@@ -558,6 +558,7 @@ def get_runtime_config(request: Request) -> dict[str, Any]:
         {
             "version": getattr(request.app.state, "version", ""),
             "auth_mode": settings.auth_mode,
+            "is_production": settings.deployment_is_production,
             "ui_show_environment_chrome": bool(settings.ui_show_environment_chrome),
             "internal_api_key_configured": bool(settings.internal_api_key),
             "config_path": str(settings.config_path),

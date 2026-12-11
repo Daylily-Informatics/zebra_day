@@ -75,11 +75,11 @@ def list_printers(
         )
         if live:
             live_status = row.get("live_status") or {}
-            ccyo_out.detail(
-                f"live_online={bool(live_status.get('online'))} "
-                f"paused={bool(live_status.get('paused'))} "
-                f"paper_out={bool(live_status.get('paper_out'))}"
-            )
+            flags = []
+            for name in ("paused", "paper_out", "head_up", "ribbon_out", "buffer_full"):
+                value = live_status.get(name)
+                flags.append(f"{name}={value if value is not None else 'unknown'}")
+            ccyo_out.detail(f"live_online={bool(live_status.get('online'))} " + " ".join(flags))
 
 
 @printer_app.command("scan")

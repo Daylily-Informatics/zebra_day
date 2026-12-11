@@ -15,18 +15,18 @@ Dayhoff runs Zebra Day as an internal service with broker sign-in. Its GUI and A
 Use Python 3.12 or later. To install the version described by these guides:
 
 ```bash
-python -m pip install zebra_day==10.1.9
+python -m pip install zebra_day==10.1.10
 ```
 
 Use `ZebraDayApiClient` for a remote deployment. The service administrator supplies its URL and a credential scoped to your integration. The package also installs the `zday` CLI for work in a configured deployment environment. Starting your own server requires a Zebra Day configuration and a provisioned TapDB namespace.
 
-## Guides for 10.1.9
+## Guides for 10.1.10
 
 | I want to… | Guide |
 | --- | --- |
-| Find a printer, register a lab, preview a label or interpret the print form | [Operator’s guide](https://github.com/Daylily-Informatics/zebra_day/blob/10.1.9/zebra_day/docs/zebra_day_ui_guide.md) |
-| Submit one job, handle a timeout, or edit a record using its revision | [Python and HTTP API guide](https://github.com/Daylily-Informatics/zebra_day/blob/10.1.9/zebra_day/docs/programatic_guide.md) |
-| Understand the hosted architecture, persistence, network routing and local CLI | [Running Zebra Day](https://github.com/Daylily-Informatics/zebra_day/blob/10.1.9/zebra_day/docs/hosted_operations.md) |
-| Connect hardware, select media or interpret a device reply | [Printer and media guide](https://github.com/Daylily-Informatics/zebra_day/blob/10.1.9/zebra_day/docs/hardware_config_guide.md) |
+| Find a printer, register a lab, preview a label or interpret the print form | [Operator’s guide](https://github.com/Daylily-Informatics/zebra_day/blob/10.1.10/zebra_day/docs/zebra_day_ui_guide.md) |
+| Submit one job, handle a timeout, or edit a record using its revision | [Python and HTTP API guide](https://github.com/Daylily-Informatics/zebra_day/blob/10.1.10/zebra_day/docs/programatic_guide.md) |
+| Understand the hosted architecture, persistence, network routing and local CLI | [Running Zebra Day](https://github.com/Daylily-Informatics/zebra_day/blob/10.1.10/zebra_day/docs/hosted_operations.md) |
+| Connect hardware, select media or interpret a device reply | [Printer and media guide](https://github.com/Daylily-Informatics/zebra_day/blob/10.1.10/zebra_day/docs/hardware_config_guide.md) |
 
-The installed guides are available through `importlib.resources.files("zebra_day").joinpath("docs")`. Historical design notes are indexed separately in the [repository documentation](https://github.com/Daylily-Informatics/zebra_day/blob/10.1.9/docs/README.md).
+The installed guides are available through `importlib.resources.files("zebra_day").joinpath("docs")`. Historical design notes are indexed separately in the [repository documentation](https://github.com/Daylily-Informatics/zebra_day/blob/10.1.10/docs/README.md).

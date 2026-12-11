@@ -64,6 +64,8 @@ Zebra Day claims the request in TapDB before sending. The returned `job_id` is t
 
 HTTP 200 can carry any of these recorded outcomes. Read the JSON `status` and `success` fields. If the response is lost, request `GET /api/v1/print/jobs/{request_id}` with the original UUID. The lookup returns the job outcome and omits rendered label content. Replaying the same UUID and identical intent returns the existing record without another dispatch. A different payload under that UUID gets HTTP 409. A new UUID is a new print instruction.
 
+The GUI uses the same receipt. It generates the request UUID before submitting, keeps it in the print page URL for recovery, and shows **Print submitted** only for a successful `submitted` receipt. Opening the job link performs a read.
+
 A 404 on the job lookup means that request UUID was not found. When recovering a submission, keep the original UUID and payload. A 404 on submission can mean the lab/printer or template could not be resolved. HTTP 422 reports request validation errors and HTTP 429 reports the service rate limit.
 
 ## Edit a printer or template

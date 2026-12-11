@@ -280,25 +280,27 @@ def test_validate_settings_yaml_requires_tapdb_registry_paths() -> None:
     assert "tapdb.prefix_ownership_registry_path is required" in errors
 
 
-def test_prod_deployment_name_hides_banner(monkeypatch, tmp_path):
+def test_production_flag_applies_to_day(monkeypatch, tmp_path):
     _set_xdg(monkeypatch, tmp_path, deployment="qa-1")
     config_path = xdg.get_config_file_path()
     payload = _default_payload("qa-1")
-    payload["deployment"].update({"name": "production", "color": ""})
+    payload["deployment"].update({"name": "day", "color": "", "is_production": True})
+    payload["authentication"]["dag_read_actor"] = "zebra-test-reader"
+    monkeypatch.setenv("ZEBRA_DAY_DAG_READ_SERVICE_TOKEN", "d" * 40)
     _write_config(config_path, "qa-1", payload)
 
     settings = ZebraDaySettings.from_context()
 
     assert settings.deployment == {
-        "name": "production",
-        "color": _stable_deployment_color_hex("production"),
+        "name": "day",
+        "color": _stable_deployment_color_hex("day"),
         "is_production": True,
     }
 
 
 def test_deployment_chrome_requires_name_or_deployment_code():
     with pytest.raises(ValueError, match="deployment.name is required"):
-        _resolve_deployment_chrome(name="", color="", deployment_code="")
+        _resolve_deployment_chrome(name="", color="", deployment_code="", is_production=False)
 
 
 def test_repo_ships_tapdb_config_template():

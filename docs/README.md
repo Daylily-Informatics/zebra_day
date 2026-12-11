@@ -1,6 +1,6 @@
 # Zebra Day documentation
 
-Version 10.1.9 updates the operating guides for the printer behavior shipped in 10.1.8. It documents hosted delivery, fleet persistence, live device queries and job recovery, and includes the model references linked by the hardware guide.
+Version 10.1.10 documents how to read a print receipt in the GUI, interpret the printer's live fault flags and configure a hosted deployment's production status and source identity.
 
 | Guide | Use it for |
 | --- | --- |

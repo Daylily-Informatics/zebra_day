@@ -18,6 +18,37 @@ def clear_printer_cache(ip: str | None = None) -> None:
         del _printer_status_cache[ip]
 
 
+# Zebra ZPL ~HS string and field positions (zero-based).
+_HOST_STATUS_FIELDS = {
+    "paper_out": (0, 1),
+    "paused": (0, 2),
+    "buffer_full": (0, 5),
+    "head_up": (1, 2),
+    "ribbon_out": (1, 3),
+}
+
+
+def _read_host_status(sock: socket.socket, limit: int, timeout: float) -> bytes:
+    """Read the three ETX-terminated strings, retaining any partial report."""
+    data = bytearray()
+    deadline = time.monotonic() + timeout
+    while len(data) < limit and data.count(b"\x03") < 3:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        sock.settimeout(remaining)
+        try:
+            chunk = sock.recv(limit - len(data))
+        except OSError:
+            if not data:
+                raise
+            break
+        if not chunk:
+            break
+        data.extend(chunk)
+    return bytes(data)
+
+
 class ZebraPrinter:
     """Interface for querying and sending commands to a Zebra printer via TCP."""
 
@@ -35,7 +66,10 @@ class ZebraPrinter:
                 s.settimeout(timeout)
                 s.connect((self.ip_address, self.port))
                 s.sendall(command.encode())
-                response = s.recv(self.buffer_size)
+                if command == "~HS":
+                    response = _read_host_status(s, self.buffer_size, timeout)
+                else:
+                    response = s.recv(self.buffer_size)
             return response.decode(errors="ignore")
         except (TimeoutError, ConnectionRefusedError, OSError):
             return None
@@ -178,37 +212,19 @@ class ZebraPrinter:
         if not response:
             return None
 
-        response = response.strip().strip("\x02\x03")
-        # Response format (3 lines):
-        # Line 1: aaaa,b,c,dddd,eee,f,g,h,iii,j,k,l
-        # Line 2: mmm,n,o,p,q,r,s,t,uuuu,v
-        # Line 3: www,x
-        # See ZPL manual for full field definitions
+        rows = []
+        for line in response.replace("\x03", "\n").splitlines():
+            line = line.strip().removeprefix("\x02")
+            if line:
+                rows.append(line.split(","))
 
-        result = {
-            "raw": response,
-            "paused": False,
-            "paper_out": False,
-            "ribbon_out": False,
-            "head_up": False,
-            "buffer_full": False,
-        }
-
-        lines = [ln.strip() for ln in response.replace("\r", "\n").split("\n") if ln.strip()]
-        if lines:
-            # Parse first line: aaa,b,c,dddd,eee,f,g,h,iii,j,k,l
-            # Where: b=paper_out(1), c=pause(2), f=paper_out(5), g=head_up(6), h=ribbon_out(7)
-            parts = lines[0].split(",")
-            if len(parts) >= 8:
-                try:
-                    result["paused"] = parts[2].strip() == "1"  # Index 2 is pause flag
-                    result["paper_out"] = parts[5].strip() == "1"
-                    result["head_up"] = parts[6].strip() == "1"
-                    result["ribbon_out"] = parts[7].strip() == "1"
-                except (ValueError, IndexError):
-                    pass
-
-        return result
+        flags: dict[str, bool | None] = dict.fromkeys(_HOST_STATUS_FIELDS)
+        for name, (row, column) in _HOST_STATUS_FIELDS.items():
+            if row < len(rows) and column < len(rows[row]):
+                value = rows[row][column].strip()
+                if value in {"0", "1"}:
+                    flags[name] = value == "1"
+        return {"raw": response.strip().strip("\x02\x03"), **flags}
 
     def get_full_status(self, timeout: float = DEFAULT_TIMEOUT) -> dict:
         """Query all status information and return a combined dict.
@@ -229,10 +245,7 @@ class ZebraPrinter:
             "host_status": None,
             "errors": [],
             "warnings": [],
-            "paused": False,
-            "paper_out": False,
-            "ribbon_out": False,
-            "head_up": False,
+            **dict.fromkeys(_HOST_STATUS_FIELDS),
             "label_count": None,
             "timestamp": time.time(),
         }
@@ -268,10 +281,7 @@ class ZebraPrinter:
             host_status = self.get_host_status(timeout=timeout)
             if host_status:
                 status["host_status"] = host_status
-                status["paused"] = host_status.get("paused", False)
-                status["paper_out"] = host_status.get("paper_out", False)
-                status["ribbon_out"] = host_status.get("ribbon_out", False)
-                status["head_up"] = host_status.get("head_up", False)
+                status.update({name: host_status.get(name) for name in _HOST_STATUS_FIELDS})
 
         return status
 

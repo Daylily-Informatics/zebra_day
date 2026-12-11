@@ -87,11 +87,19 @@
             <div class="d-flex" style="gap: var(--spacing-md);">
                 <button type="button" class="btn btn-outline" id="resolve-btn">Resolve</button>
                 <button type="button" class="btn btn-secondary" id="preview-btn">Download PNG</button>
-                <button type="submit" class="btn btn-primary">Print</button>
+                <button type="submit" id="print-btn" class="btn btn-primary">Print</button>
             </div>
         </div>
     </div>
 </form>
+<section id="print-receipt" class="card mt-lg" aria-live="polite" hidden>
+    <div class="card-body">
+        <strong id="print-outcome"></strong>
+        <p id="print-outcome-detail"></p>
+        <a id="print-job-link" target="_blank" rel="noopener">View job receipt</a>
+        <button type="button" id="new-print-btn" class="btn btn-outline" hidden>Start a new print</button>
+    </div>
+</section>
 {% endblock %}
 
 {% block extra_scripts %}
@@ -197,25 +205,86 @@ async function downloadPreview() {
 document.getElementById('lab-select')?.addEventListener('change', populatePrinters);
 document.getElementById('resolve-btn')?.addEventListener('click', resolvePrint);
 document.getElementById('preview-btn')?.addEventListener('click', downloadPreview);
-document.getElementById('print-form')?.addEventListener('submit', async (event) => {
+const printButton = document.getElementById('print-btn');
+const newPrintButton = document.getElementById('new-print-btn');
+const receiptPanel = document.getElementById('print-receipt');
+
+function newPrintId() {
+    // getRandomValues is available on standalone HTTP installations as well.
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+    return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
+
+function rememberPrint(requestId) {
+    const url = new URL(window.location.href);
+    if (requestId) url.searchParams.set('request_id', requestId);
+    else url.searchParams.delete('request_id');
+    window.history.replaceState(null, '', url);
+}
+
+function showPrintReceipt(requestId, title, detail, needsReview, jobEuid = '') {
+    document.getElementById('print-outcome').textContent = title;
+    document.getElementById('print-outcome-detail').textContent = detail;
+    const link = document.getElementById('print-job-link');
+    link.href = '/api/v1/print/jobs/' + encodeURIComponent(requestId);
+    link.textContent = jobEuid ? `Job ${jobEuid} · request ${requestId}` : `Look up request ${requestId}`;
+    receiptPanel.hidden = false;
+    printButton.disabled = needsReview;
+    newPrintButton.hidden = !needsReview;
+}
+
+newPrintButton.addEventListener('click', () => {
+    rememberPrint(null);
+    receiptPanel.hidden = true;
+    newPrintButton.hidden = true;
+    printButton.disabled = false;
+    printButton.focus();
+});
+
+const retainedPrintId = new URL(window.location.href).searchParams.get('request_id');
+if (retainedPrintId) {
+    showPrintReceipt(retainedPrintId, 'Previous print request',
+        'Open the saved receipt to see its status. Start a new print only if another label is intended.', true);
+}
+
+document.getElementById('print-form').addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (printButton.disabled) return;
+    const requestId = newPrintId();
+    rememberPrint(requestId);
+    printButton.disabled = true;
     showLoading('Submitting print job...');
     try {
         const response = await fetch('/api/v1/print', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify(formPayload()),
+            body: JSON.stringify({...formPayload(), request_id: requestId}),
         });
         const payload = await response.json();
-        hideLoading();
-        if (!response.ok) {
-            showToast('error', 'Print failed', payload.detail || 'Unknown error');
-            return;
+        if (response.ok && payload.success === true && payload.status === 'submitted') {
+            showPrintReceipt(requestId, 'Print submitted', payload.message, false, payload.job_euid);
+            showToast('success', 'Print submitted', payload.message);
+        } else if ([400, 401, 403, 404, 422, 429].includes(response.status)) {
+            rememberPrint(null);
+            receiptPanel.hidden = true;
+            printButton.disabled = false;
+            const detail = typeof payload.detail === 'string' ? payload.detail : `HTTP ${response.status}`;
+            showToast('error', 'Print request rejected', detail);
+        } else {
+            const title = payload.status === 'dispatch_pending' ? 'Print dispatch pending' : 'Print outcome uncertain';
+            const detail = payload.status || `HTTP ${response.status}`;
+            showPrintReceipt(requestId, title, `${detail}. Check the receipt before requesting another label.`, true, payload.job_euid);
+            showToast('warning', title, detail);
         }
-        showToast('success', 'Print submitted', payload.message || 'Print request sent.');
-    } catch (error) {
+    } catch {
+        showPrintReceipt(requestId, 'Print outcome unknown',
+            'The service receipt could not be read. Look up this request before requesting another label.', true);
+        showToast('warning', 'Print outcome unknown', 'The original request ID is saved below.');
+    } finally {
         hideLoading();
-        showToast('error', 'Print failed', error.message || 'Unknown error');
     }
 });
 

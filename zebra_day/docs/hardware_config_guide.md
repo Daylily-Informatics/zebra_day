@@ -19,7 +19,7 @@ Template coordinates are in dots. A two-inch label is 406 dots wide at 203 dpi a
 
 The live CLI uses `~HI` for device identification, then queries available status and device information. A response to `~HS` is a point-in-time host status report. It has no request UUID and does not acknowledge completion of a particular label.
 
-In the 10.1.8 printer implementation carried by this documentation release, the decoded `paper_out`, `head_up`, `ribbon_out` and `buffer_full` values are unreliable. The decoder reads the wrong positions for the first three and leaves the last at its initial value. For those conditions, use the device panel or the raw `live_status.host_status.raw` response and Zebra's field definitions. Some device fault conditions can also suppress the response. [Zebra ZPL host-status reference](https://docs.zebra.com/us/en/printers/software/zpl-pg/c-zpl-zpl-commands/r-zpl-hs.html)
+The first status string reports paper out, paused and receive buffer full. The second reports printhead up and ribbon out. The CLI displays each reported flag as true or false. A missing or unreadable flag appears as `unknown` in the CLI and `null` in JSON. Some device faults suppress the response entirely. Check the printer panel in that case. When a reply is available, its raw text is in `live_status.host_status.raw`. [Zebra ZPL host-status reference](https://docs.zebra.com/us/en/printers/software/zpl-pg/c-zpl-zpl-commands/r-zpl-hs.html)
 
 ## Bundled Zebra references
 

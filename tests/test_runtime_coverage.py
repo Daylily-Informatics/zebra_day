@@ -40,7 +40,11 @@ def test_printer_profile_and_raw_zpl_responses():
     assert "SIM4242" in (_build_zpl_response("~HQSN", profile) or "")
     assert "0000 0000 0000 0000" in (_build_zpl_response("~HQES", profile) or "")
     assert "LABEL: 77" in (_build_zpl_response("~HQOD", profile) or "")
-    assert "0000,0,1,0000,000,1,1,1" in (_build_zpl_response("~HS", profile) or "")
+    assert (_build_zpl_response("~HS", profile) or "").splitlines() == [
+        "\x02030,1,1,0000,000,0,0,0,000,0,0,0\x03",
+        "\x02000,0,1,1,0,0,0,0,00000000,0,000\x03",
+        "\x020000,0\x03",
+    ]
     assert "PRINTER CONFIGURATION" in (_build_zpl_response("^XA^HH^XZ", profile) or "")
     assert _build_zpl_response("~UNKNOWN", profile) is None
 
@@ -93,6 +97,7 @@ def test_simulated_printer_serves_zpl_http_and_status_queries():
         assert host_status["paper_out"] is True
         assert host_status["head_up"] is True
         assert host_status["ribbon_out"] is True
+        assert host_status["buffer_full"] is False
         assert full_status["online"] is True
         assert full_status["serial"] == "SIM2001"
         assert full_status["label_count"] == 88

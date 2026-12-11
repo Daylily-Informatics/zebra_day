@@ -51,6 +51,7 @@ class PrinterProfile:
 
     # Friendly name shown in HTML title
     friendly_name: str = ""
+    buffer_full: bool = False
 
     def __post_init__(self) -> None:
         if not self.friendly_name:
@@ -98,10 +99,12 @@ def _build_zpl_response(cmd: str, p: PrinterProfile) -> str | None:
         paper = "1" if p.paper_out else "0"
         head = "1" if p.head_up else "0"
         ribbon = "1" if p.ribbon_out else "0"
-        line1 = f"\x020000,0,{pause},0000,000,{paper},{head},{ribbon},000,0,0,0\r\n"
-        line2 = "000,0,0,0,0,0,0,0,0000,0\r\n"
-        line3 = "000,0\r\n\x03"
-        return line1 + line2 + line3
+        buffer_full = "1" if p.buffer_full else "0"
+        return (
+            f"\x02030,{paper},{pause},0000,000,{buffer_full},0,0,000,0,0,0\x03\r\n"
+            f"\x02000,0,{head},{ribbon},0,0,0,0,00000000,0,000\x03\r\n"
+            "\x020000,0\x03\r\n"
+        )
     if cmd == "^XA^HH^XZ":
         return (
             f"\x02PRINTER CONFIGURATION\r\n"

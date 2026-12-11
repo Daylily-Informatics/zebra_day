@@ -20,7 +20,9 @@ Dayhoff runs the `zebra-day` Compose service from an image pinned by digest. Its
 
 The container receives the deployment code, an absolute `ZEBRA_DAY_CONFIG_PATH`, and the authentication mode from Dayhoff. The service YAML identifies the TapDB configuration, namespace and registries. Lab codes, printer EUIDs and metadata, label profiles, shared ZPL templates, observations, drift records and print jobs live in TapDB. The filesystem holds deployment configuration, logs, and generated previews. Packaging a new version does not populate a fleet or select an image for a running deployment.
 
-**Release identity.** Use the deployment's activation receipt for the selected Git revision and image digest. The installed distribution reports its version through `importlib.metadata.version("zebra_day")`. The Git tag and commit supplied in the container environment are separate pieces of deployment metadata. An operator investigating mismatched labels can compare them with the activation record.
+Set `deployment.is_production` to the YAML boolean `true` for a production service or `false` for a nonproduction one. The deployment name can be `day` in either case. Production startup requires a dedicated DAG read identity. Set `authentication.dag_read_actor` and provide its token through the environment variable named by `authentication.dag_read_service_token_env`. The token must be at least 32 characters and distinct from the internal API key. Read the effective value under **Production Deployment** in **Config** or as `is_production` in `GET /api/v1/config`. Printer access is configured through the private network route described below.
+
+The GUI footer displays the Git ref, tag and commit supplied by the deployment. On Dayhoff, the service build receipt identifies the source tag and commit for the pinned image. The selected-service operator and full bootstrap use those fields for the footer. The activation receipt identifies the image actually selected for DAY. The Python distribution reports its version through `importlib.metadata.version("zebra_day")`.
 
 ## Keep printers reachable across releases
 
@@ -43,7 +45,7 @@ A December 2026 hosted installation retained seven registered printers across a 
 | Can this runtime reach the hardware now? | `zday --json printer list --lab "$LAB_CODE" --live` from the configured, printer-routed runtime | Device identification and status queries from that machine |
 | Was a specific hosted job sent? | The response to `POST /api/v1/print`, or the retained job by its request UUID | The recorded outcome of the socket write for that request |
 
-The live CLI probes from the machine where it runs. A laptop can have a different path to the printers from the hosted service. The installed package's [hardware guide](hardware_config_guide.md) explains the limits of its decoded fault flags.
+The live CLI probes from the machine where it runs. A laptop can have a different path to the printers from the hosted service. The installed package's [hardware guide](hardware_config_guide.md) explains the five fault flags and what an unknown value means.
 
 ## Local service and CLI
 

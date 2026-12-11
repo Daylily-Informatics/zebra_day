@@ -9,7 +9,9 @@ Sign in at your organization's hosted Zebra Day URL. Dayhoff uses its login brok
 3. **Resolve** shows the selected printer and effective template. To see the layout, select an explicit template and choose **Download PNG**. The preview button sends the template and fields to the renderer. A printer's default alone does not identify a template to that button.
 4. Choose **Print** once. The form submits a job to the hosted service, which sends ZPL to the selected printer.
 
-Read the message inside the notification. **Print request sent successfully** means Zebra Day completed the network write. **Dispatch outcome requires reconciliation** means the send is uncertain, even if the notification heading says “Print submitted.” A second click creates a new request and can produce another label. Integrations that need to retain or look up the receipt should supply their own request UUID through the [print API](programatic_guide.md#print-receipts-and-retries).
+**Print submitted** means the service completed the network write for every requested copy. The receipt includes the job EUID and request UUID. Physical output can be confirmed at the printer.
+
+**Print dispatch pending** means the job exists and a final result has yet to be recorded. **Print outcome uncertain** or **Print outcome unknown** means the service or browser could not confirm the send. Follow the request link to read its receipt. Reloading the form retains that link. Choose **Start a new print** only when you intend to issue another print instruction, since the printer may already have received the first one. See the [API receipt and retry rules](programatic_guide.md#print-receipts-and-retries).
 
 ## Register a lab and its printers
 
