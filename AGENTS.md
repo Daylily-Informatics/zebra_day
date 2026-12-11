@@ -92,15 +92,14 @@ pytest tests/ -v --tb=short
 
 ## Network Scanner
 
-- Default discovery: **ZPL port 9100** (`~HI` query).
-- Optional HTTP fallback via `scan_http_port` parameter.
-- The `notes` field records discovery method: `"zpl"`, `"http(port)"`, or `"zpl+http(port)"`.
+- Discovery starts with `~HI` on TCP 9100. If identification fails and the caller supplied `scan_http_port`, the scanner tries HTTP on that port.
+- The saved discovery source is `zpl` or `http(<port>)`. New candidates are persisted as draft records in the selected lab.
 
 ## Web UI
 
 - FastAPI + Jinja2 templates in `zebra_day/templates/modern/`.
 - API routes: `zebra_day/web/routers/api.py` (JSON), `zebra_day/web/routers/ui.py` (HTML).
-- Default port: **8118**. HTTPS by default if mkcert certs exist.
+- Local `zday gui start` requests HTTPS by default and requires resolvable certificates. The hosted container listens on HTTP behind Dayhoff HTTPS ingress. Its standard internal port is **8118**.
 - Follow the API documentation exposure rules from global `~/.augment/rules/01_http_https_api_rules.md`.
 
 ## Versioning
@@ -114,18 +113,19 @@ pytest tests/ -v --tb=short
 - If signing is configured and expected, use signed annotated tags: `git tag -s 2.0.19 -m "Release 2.0.19"`.
 - Verify tag type with `git cat-file -t 2.0.18`; `tag` means annotated and `commit` means lightweight.
 
-## Environment Variables
+## Runtime configuration
 
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `ZEBRA_DAY_DEPLOYMENT_CODE` | `local` | Active deployment name |
-| `ZEBRA_DAY_AUTH_MODE` | `cognito` | Runtime auth mode override; `none` is supported via global `--no-auth` |
-| `tapdb.client_id` | `zebra-day` | TapDB client namespace in service config |
-| `tapdb.database_name` | `zebra-day-<deployment>` | TapDB database namespace in service config |
-| `tapdb.env` | `dev` | TapDB environment selector in service config |
-| `tapdb.config_path` | deployment derived | Required TapDB config file path in service config |
-| `INTERNAL_API_KEY` | _(none)_ | Optional bearer token for machine API clients |
-| `AWS_PROFILE` | _(none)_ | Used for daycog/Cognito admin commands; never pass `"default"` explicitly |
+| Setting | Purpose |
+| --- | --- |
+| `ZEBRA_DAY_DEPLOYMENT_CODE` | Selects the deployment. The managed container receives it from Dayhoff. |
+| `ZEBRA_DAY_CONFIG_PATH` | Absolute service YAML path required by the container entry point. |
+| `ZEBRA_DAY_AUTH_MODE` | The hosted Dayhoff service uses `external_broker`. The standalone GUI uses its configured mode unless explicitly overridden. |
+| `tapdb.client_id`, `tapdb.database_name` | Client and database namespace in service YAML. |
+| `tapdb.config_path`, `tapdb.domain_registry_path`, `tapdb.prefix_ownership_registry_path` | Explicit TapDB connection configuration and registry paths. |
+| `INTERNAL_API_KEY` | Internal machine credential where configured. Integration-specific credentials have their own route scopes. |
+| `AWS_PROFILE` | Used for Cognito administration. Never pass `"default"` explicitly. |
+
+The [operations guide](zebra_day/docs/hosted_operations.md) describes the deployment and the [API guide](zebra_day/docs/programatic_guide.md) defines print receipts.
 
 ## Do NOT
 

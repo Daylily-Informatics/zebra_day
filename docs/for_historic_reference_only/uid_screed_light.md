@@ -1,5 +1,7 @@
 # Unique Identifiers **** D R A F T NOTES ****
 
+> Historical reference. See the [current Zebra Day guides](../README.md) for operating instructions.
+
 ## Maxims
 
 ### Be unique in the namespace... if possible, even outside the namespace.

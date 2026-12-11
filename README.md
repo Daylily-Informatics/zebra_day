@@ -1,95 +1,32 @@
-<p align="center">
-  <strong>Zebra Day</strong><br>
-  Internal printer, label-template, print-job, and lab-code service for Dayhoff.
-</p>
+# Zebra Day
 
-<p align="center">
-  <a href="docs/README.md">Docs</a> ·
-  <a href="docs/major_refactor.md">Refactor notes</a> ·
-  <a href="docs/tapdb_hard_migration_plan.md">TapDB migration</a>
-</p>
+Zebra Day manages networked Zebra label printers. Operators choose a lab, printer and label in a browser. Applications can submit the same job over HTTPS. The service resolves the printer from its TapDB record, sends ZPL over TCP port 9100 and returns a job receipt.
 
-## Overview
+## Print through an existing service
 
-Zebra Day is the LSMC internal Zebra printer fleet service. It manages labs, printer discovery/status, label templates, rendered labels, print jobs, observations, and shared fleet state in TapDB.
+1. Open your organization's Zebra Day URL and sign in. Under **Printers**, open the lab and identify the printer by its display name and issued EUID.
+2. On **Print**, select that lab, printer, template and number of copies. **Resolve** shows which printer and template the service selected. **Download PNG** previews an explicitly selected template. **Print** sends the label.
+3. For a programmatic print, use `POST /api/v1/print` with the lab code, `printer_euid` and a request UUID. A receipt with `success: true` and `status: "submitted"` means the service completed the socket write. Physical print completion is a separate observation.
 
-Current Dayhoff pin: `8.0.11`. Current TapDB dependency: `daylily-tapdb @ ...@9.0.9`.
+Dayhoff runs Zebra Day as an internal service with broker sign-in. Its GUI and API use the same saved fleet. Printer connections originate from the service for hosted jobs, so the operator's browser only needs HTTPS access to Zebra Day.
 
-Zebra Day is LSMC-internal only in Dayhoff exposure policy.
+## Install the Python client
 
-## What It Does
-
-| Capability | Current surface |
-|---|---|
-| Lab and printer fleet state | GUI/API/CLI surfaces and TapDB-backed records |
-| Discovery and scan progress | Lab printer pages, scan progress UI, and simulator tests |
-| Label templates and jobs | Template rendering, print jobs, and observation records |
-| Barcode/EUID printing | Service APIs used by Bloom and operators where configured |
-| TapDB object views | Mounted `/tapdb` surfaces for generic object inspection |
-
-## How It Works
-
-Zebra Day keeps printer and label state in TapDB-backed records and exposes the same fleet/template/job concepts through GUI, API, and CLI where implemented. Real hardware output is treated as an explicit live side effect; tests use simulator or mocked print paths.
-
-## Quickstart
+Use Python 3.12 or later. To install the version described by these guides:
 
 ```bash
-cd /Users/jmajor/projects/mega_dayhoff/repos_work/zebra_day
-source ./activate <deploy-name>
-zday --help
-zday server start --port 8118
+python -m pip install zebra_day==10.1.9
 ```
 
-Use Dayhoff-generated service config and explicit TapDB config. Shared fleet state is TapDB-backed.
+Use `ZebraDayApiClient` for a remote deployment. The service administrator supplies its URL and a credential scoped to your integration. The package also installs the `zday` CLI for work in a configured deployment environment. Starting your own server requires a Zebra Day configuration and a provisioned TapDB namespace.
 
-## CLI Interface
+## Guides for 10.1.9
 
-The primary CLI is `zday`. It uses `cli-core-yo`, global `--json`, and shared output helpers. CLI commands cover config/runtime, printer discovery, labels, templates, print jobs, and simulator/testing helpers.
+| I want to… | Guide |
+| --- | --- |
+| Find a printer, register a lab, preview a label or interpret the print form | [Operator’s guide](https://github.com/Daylily-Informatics/zebra_day/blob/10.1.9/zebra_day/docs/zebra_day_ui_guide.md) |
+| Submit one job, handle a timeout, or edit a record using its revision | [Python and HTTP API guide](https://github.com/Daylily-Informatics/zebra_day/blob/10.1.9/zebra_day/docs/programatic_guide.md) |
+| Understand the hosted architecture, persistence, network routing and local CLI | [Running Zebra Day](https://github.com/Daylily-Informatics/zebra_day/blob/10.1.9/zebra_day/docs/hosted_operations.md) |
+| Connect hardware, select media or interpret a device reply | [Printer and media guide](https://github.com/Daylily-Informatics/zebra_day/blob/10.1.9/zebra_day/docs/hardware_config_guide.md) |
 
-Common command families:
-
-| Family | Purpose |
-|---|---|
-| `zday config ...` | Create or inspect explicit deployment config. |
-| `zday server ...` | Start the FastAPI GUI/API service. |
-| `zday printers ...` | Scan, inspect, and test printers where exposed by CLI. |
-| `zday templates/labels/jobs ...` | Manage label templates, render labels, and inspect print jobs where exposed by CLI. |
-| simulator helpers | Run test printer behavior without real hardware. |
-
-The CLI, API, and GUI should expose the same printer/fleet/template/label capabilities where those surfaces exist.
-
-## GUI
-
-Zebra Day exposes a FastAPI/Jinja GUI for labs, printers, scan progress, printer details, templates, jobs, and TapDB-backed object views. The mounted TapDB GUI at `/tapdb` is the generic object/EUID surface when configured.
-
-The embedded TapDB GUI requires an authenticated identity with a stable issuer and subject for write access. In `auth_mode: none`, Zebra Day cannot supply that identity, so embedded TapDB write access is unavailable. The existing unauthenticated DAG read routes remain available according to their configured read scope.
-
-Template edits and deletes require the `record_revision` returned by `GET /api/v1/templates/{template_name}` or `zday template show --json`. Supply it as `expected_revision` in an API save body or delete query, or use CLI `--expected-revision`; creating a new template needs no revision. A stale or missing revision for an existing template returns a conflict.
-
-Printer metadata PATCH requests likewise require the `record_revision` returned by the printer GET/list API or SDK read. Send that original value as `expected_revision` in the PATCH body; stale or missing revisions return HTTP 409. The SDK `update_printer_metadata` method requires the same value explicitly.
-
-Printer scanning should show progress and respect configured wait/rate limits. Discovery can use ZPL port `9100` and optional HTTP probes where configured.
-
-## API
-
-JSON API routes live under `zebra_day/web/routers/api.py`. HTML routes live under `zebra_day/web/routers/ui.py`. Health, readiness, auth, and observability routes are wired by the service runtime.
-
-## Testing Info
-
-Focused checks:
-
-```bash
-ruff check zebra_day tests
-ruff format --check zebra_day tests
-mypy zebra_day --ignore-missing-imports
-pytest tests/ -v --tb=short
-```
-
-Deployed evidence should target `https://zebra-day.<deploy>.dev.lsmc.bio` and include login redirect, lab page, printer scan UI, printer detail, TapDB mount, and label rendering where safe.
-
-## Technical Details, History, And Linkouts
-
-- [`docs/README.md`](docs/README.md): current docs index.
-- [`docs/major_refactor.md`](docs/major_refactor.md): refactor background.
-- [`docs/tapdb_hard_migration_plan.md`](docs/tapdb_hard_migration_plan.md): TapDB migration notes.
-- [`docs/plans/`](docs/plans/): active ledgers.
+The installed guides are available through `importlib.resources.files("zebra_day").joinpath("docs")`. Historical design notes are indexed separately in the [repository documentation](https://github.com/Daylily-Informatics/zebra_day/blob/10.1.9/docs/README.md).

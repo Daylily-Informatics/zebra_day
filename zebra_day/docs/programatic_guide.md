@@ -1,89 +1,105 @@
-# zebra_day Programmatic Guide
+# Python and HTTP API guide
 
-## Client Split
+Use `ZebraDayApiClient` or an HTTPS client to submit jobs to a hosted Zebra Day service. The caller needs the service URL and a credential authorized for the intended routes. It needs a route to the service. The service needs a route to the physical printer.
 
-`zebra_day` now exposes two supported Python clients:
+## Choose the print path
 
-- `ZebraDayClient`: direct TapDB access for the zebra_day service and admin/runtime tooling
-- `ZebraDayApiClient`: remote API access for downstream apps that need shared fleet state without direct TapDB access
+| Entry point | Process that connects to the printer | Result |
+| --- | --- | --- |
+| GUI **Print**, `POST /api/v1/print`, or `ZebraDayApiClient.submit_print_job` | Zebra Day server | Tracked job with a request UUID, job EUID and dispatch status |
+| `ZebraDayApiClient.resolve_print_request` | No printer connection | Resolved printer, template and ZPL from the server |
+| `ZebraDayApiClient.print_label` | Calling Python process, after resolving through the service | ZPL string after a local socket send |
+| `ZebraDayClient` | Direct runtime with its own TapDB and device access | Used by the server and configured admin tools. Mutating operations require write attribution |
 
-## Direct TapDB Client
+A program on a workstation can use hosted submission even when only the server can reach the printer. Calling the similarly named `print_label` on the remote SDK deliberately selects workstation-side delivery.
 
-Use this inside the zebra_day service or trusted admin tooling where direct TapDB connectivity is intended.
+## Select an issued printer ID
 
-```python
-from zebra_day import ZebraDayClient, ZebraDaySettings
-
-settings = ZebraDaySettings.from_context("local")
-client = ZebraDayClient(settings)
-
-labs = client.list_labs()
-printers = client.list_printers("default")
-template_names = client.list_templates()
-```
-
-`ZebraDayClient` fails fast if TapDB config or connectivity is missing.
-
-Common operations:
+Use `GET /api/v1/labs` and `GET /api/v1/labs/{lab}/printers` to select the destination. The HTTP field is `printer_euid`. The Python record exposes it as `printer.euid`. Display names and IP addresses help the operator select the device. Print requests address it by lab and EUID.
 
 ```python
-client.save_template("tube_2inX1in", "^XA^FO30,30^FDHello^FS^XZ")
-client.render_label(template="tube_2inX1in", uid_barcode="SAMPLE-001")
-client.print_label(
-    lab="default",
-    printer="printer-1",
-    label_zpl_style="tube_2inX1in",
-    uid_barcode="SAMPLE-001",
-)
-client.discover_printers(ip_stub="192.168.1", lab="default")
-```
-
-## Remote API Client
-
-Use this in downstream apps such as Bloom.
-
-```python
+import os
 from zebra_day import ZebraDayApiClient
 
-with ZebraDayApiClient("https://localhost:8118", api_key="internal-token") as client:
-    printers = client.list_printers("default")
-    template = client.get_template("tube_2inX1in")
-    resolved = client.resolve_print_request(
-        lab="default",
-        printer="printer-1",
-        label_zpl_style="tube_2inX1in",
-        uid_barcode="SAMPLE-001",
+with ZebraDayApiClient(os.environ["ZEBRA_URL"], api_key=os.environ["ZEBRA_TOKEN"]) as api:
+    for printer in api.list_printers(os.environ["ZEBRA_LAB"]):
+        print(printer.printer_name, printer.euid, printer.ip_address, printer.status)
+```
+
+The environment names in these examples are caller inputs. Use your deployment's HTTPS URL and its issued caller credential.
+
+## Submit exactly one label
+
+The following example sends one physical label to the printer explicitly selected above. Allocate and save one UUID in the calling application before sending. Supply that saved UUID as `PRINT_REQUEST_ID`. Use a different UUID when a second physical job is intended.
+
+```python
+import os
+from uuid import UUID
+from zebra_day import ZebraDayApiClient
+
+request_id = str(UUID(os.environ["PRINT_REQUEST_ID"]))
+with ZebraDayApiClient(os.environ["ZEBRA_URL"], api_key=os.environ["ZEBRA_TOKEN"]) as api:
+    receipt = api.submit_print_job(
+        lab=os.environ["ZEBRA_LAB"],
+        printer_euid=os.environ["ZEBRA_PRINTER_EUID"],
+        request_id=request_id,
+        zpl_content="^XA^FO10,14^A0N,24,14^FDtesting 1-2-3-4-5^FS^XZ",
+        copies=1,
+    )
+
+print(receipt["job_id"], receipt["job_euid"], receipt["status"], receipt["success"])
+```
+
+The equivalent HTTP request is a JSON `POST /api/v1/print` with `Authorization: Bearer <issued token>`. To use a saved label template, supply `label_zpl_style` and any fields that template uses (`uid_barcode`, `alt_a` through `alt_f`). Raw `zpl_content` takes precedence. When the style is omitted, Zebra Day tries the printer's default profile and then its first assigned profile. A template or raw ZPL is required. `copies` defaults to 1 and accepts 1 through 100. Zebra Day sends the supplied format once per copy. If your raw ZPL sets its own print quantity, account for that too.
+
+## Print receipts and retries
+
+Zebra Day claims the request in TapDB before sending. The returned `job_id` is the request UUID. `job_euid` is the separately issued TapDB job identifier. For one request with several copies, one receipt covers all socket writes.
+
+| JSON status | `success` | Meaning |
+| --- | --- | --- |
+| `dispatch_pending` | `false` | The claim exists. Its final dispatch outcome has not been recorded. A replay may see this state. |
+| `submitted` | `true` | The service connected on TCP 9100 and completed the socket write for each requested copy. Physical label completion is outside this receipt. |
+| `dispatch_unknown` | `false` | A send raised an exception. The printer may have received some or all of a label, or earlier copies in the job. |
+
+HTTP 200 can carry any of these recorded outcomes. Read the JSON `status` and `success` fields. If the response is lost, request `GET /api/v1/print/jobs/{request_id}` with the original UUID. The lookup returns the job outcome and omits rendered label content. Replaying the same UUID and identical intent returns the existing record without another dispatch. A different payload under that UUID gets HTTP 409. A new UUID is a new print instruction.
+
+A 404 on the job lookup means that request UUID was not found. When recovering a submission, keep the original UUID and payload. A 404 on submission can mean the lab/printer or template could not be resolved. HTTP 422 reports request validation errors and HTTP 429 reports the service rate limit.
+
+## Edit a printer or template
+
+Read the specific object, then send back its `record_revision` as `expected_revision`. A conflict (409) requires reading the new revision and deciding how to apply the intended edit.
+
+| Operation | Request |
+| --- | --- |
+| Read or update one printer | `GET` or `PATCH /api/v1/labs/{lab}/printers/{printer_euid}`. For a rename, send `printer_name` and `expected_revision` in the JSON body. The printer EUID belongs in the URL. |
+| Read a template | `GET /api/v1/templates/{template_name}` returns its ZPL and revision. |
+| Save a template | `POST /api/v1/templates` with `filename` and `zpl_content`. Add `expected_revision` for an edit. |
+| Delete a template | `DELETE /api/v1/templates/{template_name}?expected_revision=…` with the observed integer revision. |
+| Look up profile bindings | `GET /api/v1/label-profiles` or `GET /api/v1/label-profiles/{profile_name}`. |
+
+For example, a fleet curator can name and activate a discovered printer using its current record. The caller supplies an authorized fleet-management credential and the exact EUID selected from the lab inventory.
+
+```python
+import os
+from zebra_day import ZebraDayApiClient
+
+lab = os.environ["ZEBRA_LAB"]
+with ZebraDayApiClient(os.environ["ZEBRA_URL"], api_key=os.environ["ZEBRA_TOKEN"]) as api:
+    printer = api.get_printer(os.environ["ZEBRA_PRINTER_EUID"], lab=lab)
+    api.update_printer_metadata(
+        lab,
+        printer.euid,
+        expected_revision=printer.record_revision,
+        printer_name=os.environ["ZEBRA_PRINTER_NAME"],
+        status="active",
     )
 ```
 
-There are two print paths:
+## Discovery, rendering and application integrations
 
-- `print_label(...)`: fetch shared config remotely, then send ZPL directly to the printer from the local process
-- `submit_print_job(...)`: submit the job back to the zebra_day API for server-side delivery
-
-Example:
-
-```python
-from zebra_day import ZebraDayApiClient
-
-with ZebraDayApiClient("https://localhost:8118", api_key="internal-token") as client:
-    client.submit_print_job(
-        lab="default",
-        printer="printer-1",
-        label_zpl_style="tube_2inX1in",
-        uid_barcode="SAMPLE-001",
-    )
-```
-
-## Data Model Notes
-
-Shared state is resolved from TapDB-backed records for:
-
-- printers
-- label templates
-- label profiles
-- printer observations
-- metadata drift records
-- print jobs
-
-Templates and profiles are no longer loaded from local user directories at runtime.
+- `POST /api/v1/labs` creates a lab with a `lab` code and optional `display_name` and `description`. `POST /api/v1/labs/{lab}/discover` accepts `ip_stub`, optional `scan_wait` in seconds, and an optional `scan_http_port`. This scan runs on the server and writes discovered records and observations.
+- `POST /api/v1/labs/{lab}/printers/{printer_euid}/sync` queries the stored device's identity and serial. It records an observation, fills missing identity fields and records differences with curated values.
+- `POST /api/v1/print/resolve` resolves the destination and ZPL. `POST /api/v1/render` returns ZPL and a generated PNG URL, and `POST /api/v1/render/png` returns PNG bytes. Use a template or raw ZPL for rendering. These endpoints do not dispatch a job.
+- The structured private-label API accepts label lines, an optional barcode and a supported size (`2x1` or `2x2` inches). `POST /api/v1/private-labels/render/png` and `POST /api/v1/private-labels/render/pdf` return downloads. `POST /api/v1/private-labels/print` requires a request UUID, lab, active socket printer EUID, DPI (203, 300 or 600) and label. It uses the tracked dispatch path and omits rendered ZPL from the response.
+- Dayhoff configures distinct caller scopes. Bloom's print credential and Atlas's private-label credential grant different route sets. Use a credential issued for the integration. The running service exposes its request and response schema at `/openapi.json` under its access policy.

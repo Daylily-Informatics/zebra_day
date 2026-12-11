@@ -1,5 +1,7 @@
 # MODERNIZE.md - zebra_day Modernization Status
 
+> Historical reference. See the [current Zebra Day guides](../README.md) for operating instructions.
+
 > **Status**: ALL PHASES COMPLETE as of 2.0.0, extended in 2.2.0
 
 This document tracks the modernization of zebra_day from 0.5.0 to 2.2.0.

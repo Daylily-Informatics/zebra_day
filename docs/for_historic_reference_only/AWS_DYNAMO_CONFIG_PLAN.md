@@ -1,5 +1,7 @@
 # AWS DynamoDB Shared Configuration Plan
 
+> Historical reference. See the [current Zebra Day guides](../README.md) for operating instructions.
+
 > **Status**: IMPLEMENTED — all 5 phases complete, merged to main (PRs #24–#29, #31, #32)
 > **Author**: Forge
 > **Date**: 2026-02-06

@@ -1,5 +1,7 @@
 # zebra_day 3.0 Major Refactor
 
+> Historical reference. See the [current Zebra Day guides](../README.md) for operating instructions.
+
 Implementation handoff for the approved `zebra_day` major release.
 
 ## Summary

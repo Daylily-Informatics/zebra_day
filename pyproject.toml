@@ -78,6 +78,7 @@ include = ["zebra_day*"]
 zebra_day = [
     "bin/*",
     "docs/*.md",
+    "docs/*.pdf",
     "etc/*",
     "etc/label_styles/*",
     "etc/label_styles/tmps/*",
