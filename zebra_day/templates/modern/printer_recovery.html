@@ -24,7 +24,10 @@
   <div id="comparison" class="mt-md"></div>
 </section>
 <section class="card mb-lg" id="network-card">
-  <div class="card-header"><h2 class="card-title">Network recovery card</h2><button class="btn btn-outline" type="button" onclick="window.print()">Print card</button></div>
+  <div class="card-header"><h2 class="card-title">Network recovery card</h2><div class="card-actions">
+    <a class="btn btn-primary" href="{{ request.url_for('printer_recovery_card', lab=printer.lab | urlencode, printer_euid=printer.euid | urlencode).path }}">Download card (PDF)</a>
+    <button class="btn btn-outline" type="button" onclick="window.print()">Print card</button>
+  </div></div>
   <p><strong>{{ printer.printer_name or printer.euid }}</strong> · Lab {{ printer.lab }} · ID {{ printer.euid }} · SN {{ printer.serial }} · {{ printer.model }} · {{ printer.ip_address }}</p>
   <p id="macs">Interfaces {% for name, mac in (manifest.get('network') or {}).get('interface_macs', {}).items() %}{{ name }} {{ mac }} {% else %}unknown{% endfor %}</p>
   <ol><li>Match the serial on the chassis. Connect Ethernet or use the model's panel or an authorized USB setup station to restore its network connection.</li>
@@ -35,7 +38,7 @@
 <style media="print">
 body * {visibility:hidden} #network-card, #network-card * {visibility:visible}
 #network-card {position:absolute; inset:0 auto auto 0; padding:1em; width:100%}
-#network-card button {display:none}
+#network-card .card-actions {display:none}
 </style>
 <p id="receipt" role="status" aria-live="polite"></p>
 {% endblock %}

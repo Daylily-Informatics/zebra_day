@@ -349,7 +349,7 @@ def _session_secret(settings: ZebraDaySettings) -> str:
     return os.environ.get("ZEBRA_DAY_SESSION_SECRET") or settings.session_secret_key
 
 
-def _runtime_public_base_url(settings: ZebraDaySettings) -> str:
+def runtime_public_base_url(settings: ZebraDaySettings) -> str:
     configured = _clean(os.environ.get(_PUBLIC_BASE_URL_ENV))
     if configured:
         return configured
@@ -404,7 +404,7 @@ def _require_external_broker_runtime_settings(settings: ZebraDaySettings) -> Non
 
 def build_web_session_config(settings: ZebraDaySettings) -> CognitoWebSessionConfig:
     """Build the shared browser-session config for the current runtime."""
-    public_base_url = _runtime_public_base_url(settings)
+    public_base_url = runtime_public_base_url(settings)
     callback_url = (
         _clean(settings.external_broker_callback_url)
         or f"{public_base_url}{EXTERNAL_BROKER_CALLBACK_PATH}"
@@ -462,7 +462,7 @@ def start_external_broker_login(
     request.session[EXTERNAL_BROKER_NEXT_KEY] = target
     callback_url = (
         _clean(settings.external_broker_callback_url)
-        or f"{_runtime_public_base_url(settings)}{EXTERNAL_BROKER_CALLBACK_PATH}"
+        or f"{runtime_public_base_url(settings)}{EXTERNAL_BROKER_CALLBACK_PATH}"
     )
     return RedirectResponse(
         url=f"{settings.external_broker_login_url.rstrip('/')}?"

@@ -10,9 +10,10 @@ from queue import Empty, Queue
 from threading import Thread
 from typing import Any
 from uuid import uuid4
+from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
 
 from zebra_day.rbac import ADMIN_ALLOWED_ROLES, has_any_role
 from zebra_day.web.chrome import build_effective_config_rows
@@ -190,6 +191,43 @@ def printers_by_lab(request: Request, lab: str):
         ip_root=".".join(request.app.state.local_ip.split(".")[:-1]),
     )
     return _templates(request).TemplateResponse(request, "modern/printers.html", context)
+
+
+def _recovery_card_download(request: Request, lab: str, printer_euid: str | None = None):
+    from zebra_day.recovery_cards import recovery_cards_pdf
+    from zebra_day.web.auth import runtime_public_base_url
+
+    records = _client(request).repository.recovery_card_records(lab, printer_euid)
+    if not records:
+        raise HTTPException(404, "Printer is not registered in this lab" if printer_euid
+                            else "No registered printers in this lab")
+    origin = runtime_public_base_url(request.app.state.settings).rstrip("/")
+
+    def printer_url(printer):
+        path = request.app.url_path_for("printer_recovery_page", lab=quote(printer.lab, safe=""),
+                                        printer_euid=quote(printer.euid, safe=""))
+        return origin + str(path)
+
+    pdf = recovery_cards_pdf(records, printer_url)
+    name = f"{lab}-{printer_euid}-recovery-card.pdf" if printer_euid else f"{lab}-recovery-cards.pdf"
+    filename = quote(name, safe="")
+    return Response(pdf, media_type="application/pdf", headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+    })
+
+
+@router.get("/printers/{lab}/recovery-cards.pdf", response_class=Response)
+def lab_recovery_cards(request: Request, lab: str):
+    """Download a recovery card for every registered printer in this lab."""
+    return _recovery_card_download(request, lab)
+
+
+@router.get("/printers/{lab}/{printer_euid}/recovery-card.pdf", response_class=Response)
+def printer_recovery_card(request: Request, lab: str, printer_euid: str):
+    """Download a single registered printer's recovery card."""
+    return _recovery_card_download(request, lab, printer_euid)
 
 
 @router.get("/printers/{lab}/{printer_euid}", response_class=HTMLResponse)

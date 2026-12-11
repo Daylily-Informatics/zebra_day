@@ -105,6 +105,29 @@ class RecoveryRepository:
     def _saved_value(row):
         return {**row.json_addl["properties"], "configuration_euid": row.euid}
 
+    def recovery_card_records(self, lab, printer_euid=None):
+        """Read the current registry and newest linked configuration for each selected printer."""
+        from sqlalchemy.orm import aliased
+        from daylily_tapdb.models.lineage import generic_instance_lineage as edge
+        from zebra_day.client import PrinterRecord
+
+        model = self._generic_instance
+        saved = aliased(model)
+        with self._session(commit=False) as session:
+            latest = (session.query(saved.euid).select_from(edge)
+                      .join(saved, saved.uid == edge.child_instance_uid)
+                      .filter(edge.parent_instance_uid == model.uid, edge.relationship_type == SAVED,
+                              edge.is_deleted.is_(False), saved.is_deleted.is_(False),
+                              saved.category == "fleet", saved.type == "printer-observation")
+                      .order_by(saved.uid.desc()).limit(1).correlate(model).scalar_subquery())
+            selected = self._chassis_query(session, lab).add_columns(latest)
+            if printer_euid is not None:
+                selected = selected.filter(model.euid == printer_euid)
+            cards = [(PrinterRecord.from_payload({**row.json_addl, "printer_euid": row.euid,
+                                                  "record_revision": row.record_revision}), configuration)
+                     for row, configuration in selected]
+            return sorted(cards, key=lambda item: (item[0].printer_name.casefold(), item[0].euid))
+
     def configurations(self, lab, printer_euid):
         with self._session(commit=False) as session:
             parent = self._chassis_row(session, lab, printer_euid)

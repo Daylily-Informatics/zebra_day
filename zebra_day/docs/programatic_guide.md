@@ -112,6 +112,15 @@ Use an operator session or fleet-management credential at the authenticated serv
 
 The operation body takes `action`, `request_id`, and, for restore, `configuration_euid`. On a transport interruption, repeat the identical request with the same UUID for its retained receipt. The service sends the command only for its original claim. The statuses are `dispatch_pending`, `sent`, `not_sent` and `dispatch_unknown`. Use the CLI's normal runtime configuration and write attribution. Filter the lab printer collection by exact `serial` or partial `model`, also available as `printer list --serial` and `--model`. Use the reported serial when identifying one chassis.
 
+## Download recovery cards
+
+Use the same authenticated, read-only HTTP downloads as the fleet GUI. Both return an `application/pdf` attachment. The first exports every registered printer in the selected lab. The second exports one printer identified by its Zebra Day ID within that lab.
+
+- `GET /printers/{lab}/recovery-cards.pdf`
+- `GET /printers/{lab}/{printer_euid}/recovery-card.pdf`
+
+A lab without printers or a printer ID outside the requested lab returns HTTP 404. The service reads saved TapDB records, so generating the PDF does not depend on the printers being reachable.
+
 ## Discovery, rendering and application integrations
 
 - `POST /api/v1/labs` creates a lab with a `lab` code and optional `display_name` and `description`. `POST /api/v1/labs/{lab}/discover` accepts `ip_stub`, optional `scan_wait` in seconds, and an optional `scan_http_port`. This scan runs on the server and writes discovered records and observations.

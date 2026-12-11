@@ -57,7 +57,12 @@
 <div class="card">
     <div class="card-header">
         <h3 class="card-title">{% if lab %}{{ lab }} printers{% else %}All printers{% endif %}</h3>
-        <a href="/print" class="btn btn-outline btn-sm">Print Label</a>
+        <div>
+            {% if lab and printers %}
+            <a href="{{ request.url_for('lab_recovery_cards', lab=lab | urlencode).path }}" class="btn btn-outline btn-sm">Download lab cards (PDF)</a>
+            {% endif %}
+            <a href="/print" class="btn btn-outline btn-sm">Print Label</a>
+        </div>
     </div>
     {% if printers %}
     <label class="form-label" for="fleet-search">Find by name, model, serial or printer ID</label>
@@ -79,6 +84,7 @@
                     <td>
                         <a href="/printers/{{ printer.lab | urlencode }}/{{ printer.euid | urlencode }}"><strong>{{ printer.printer_name or printer.euid }}</strong></a>
                         <br><small class="text-muted">{{ printer.lab }}/{{ printer.euid }}</small>
+                        <br><a href="{{ request.url_for('printer_recovery_card', lab=printer.lab | urlencode, printer_euid=printer.euid | urlencode).path }}" aria-label="Download recovery card for {{ printer.printer_name or printer.euid }}">Recovery card (PDF)</a>
                     </td>
                     <td>
                         <code>{{ printer.ip_address }}</code>

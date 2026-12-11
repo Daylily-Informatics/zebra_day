@@ -1,6 +1,6 @@
 # Zebra Day documentation
 
-Version 10.2.0 documents printer-reported media, serial-based discovery, saved configurations, recovery and printhead resolution. The operator and API guides also cover print receipts and hosted production identity.
+Version 10.2.1 adds downloadable, one-page recovery cards for an entire lab or an individual printer. The guides cover printer-reported media, serial-based discovery, saved configurations, recovery and printhead resolution. The operator and API guides also cover print receipts and hosted production identity.
 
 | Guide | Use it for |
 | --- | --- |
