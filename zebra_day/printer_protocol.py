@@ -31,8 +31,7 @@ def send_zpl_code(
         sock.sendall(zpl_code.encode())
 
 
-def build_zpl(template_content: str, *, template_name: str | None = None, **fields: str) -> str:
-    """Fill a ZPL template using zebra_day's supported fields."""
+def template_fields(template_name, fields):
     payload = {
         "uid_barcode": "",
         "alt_a": "",
@@ -45,6 +44,12 @@ def build_zpl(template_content: str, *, template_name: str | None = None, **fiel
         "rec_date": datetime.now().date().isoformat(),
     }
     payload.update({key: str(value or "") for key, value in fields.items()})
+    return payload
+
+
+def build_zpl(template_content: str, *, template_name: str | None = None, **fields: str) -> str:
+    """Fill a ZPL template using zebra_day's supported fields."""
+    payload = template_fields(template_name, fields)
     try:
         return template_content.format(**payload)
     except KeyError as exc:

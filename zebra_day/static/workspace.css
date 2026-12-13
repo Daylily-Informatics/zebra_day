@@ -153,3 +153,14 @@ body .btn-primary {background:var(--brand);color:var(--onbrand)}
  .zd :is(button,select,input){min-height:42px}.zd :is(th,td){padding:12px}
 }
 @media(prefers-reduced-motion:reduce){.zd *{transition:none!important}}
+
+#appearance .lsmc-theme-control {position:static;display:flex;flex-wrap:wrap;gap:12px;align-items:center;border:0;box-shadow:none;padding:10px 0;background:transparent;color:var(--ink)}
+#appearance select {background:var(--quiet);border:1px solid var(--rule);border-radius:7px;color:var(--ink);padding:6px}
+.zd:has(.zd-edit) .zd-title {margin:16px 0}
+@media (min-width:1000px) {
+  .zd-edit {height:clamp(440px,calc(100dvh - 265px),900px)}
+  .zd-edit aside,.zd-canvas,.zd-code {min-height:0;overflow:auto}
+  .zd-canvas .zd-stage {grid-template-columns:minmax(0,1fr);min-height:0;padding:18px;align-content:safe center}
+  .zd-edit .zd-label {flex:none}
+}
+

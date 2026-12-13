@@ -52,8 +52,14 @@ function dialog(heading,body,submit="Save") {
     form.innerHTML=`<h2>${esc(heading)}</h2>${body}<div class="zd-row"><span class="zd-spacer"></span><button type="button" id="dismiss">Cancel</button><button class="zd-primary" type="submit">${esc(submit)}</button></div>`
     return new Promise(resolve=>{
         $("dismiss").onclick=()=>d.close()
-        form.onsubmit=event=>{event.preventDefault();const result=Object.fromEntries(new FormData(form));d.close();resolve(result)}
-        d.onclose=()=>resolve(null)
+        let answer=null
+        form.onsubmit=event=>{
+            event.preventDefault()
+            answer=Object.fromEntries(new FormData(form))
+            d.close()
+        }
+        // Finish closing this dialog before opening the next step on the same element.
+        d.onclose=()=>{d.onclose=null;resolve(answer)}
         d.showModal()
     })
 }

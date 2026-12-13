@@ -194,6 +194,22 @@
       }
     },
     {
+      "name": "zebra_day Profile binding",
+      "polymorphic_discriminator": "data_template",
+      "category": "labels",
+      "type": "profile-binding",
+      "subtype": "generic",
+      "version": "1.0",
+      "instance_prefix": "ZGX",
+      "instance_polymorphic_identity": "data_instance",
+      "bstatus": "active",
+      "is_singleton": false,
+      "json_addl": {
+        "managed_by": "zebra-day",
+        "domain": "labels"
+      }
+    },
+    {
       "name": "zebra_day Edition",
       "polymorphic_discriminator": "data_template",
       "category": "labels",

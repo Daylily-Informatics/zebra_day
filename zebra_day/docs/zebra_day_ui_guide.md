@@ -26,6 +26,8 @@ Choose your organization, site and lab. The selected lab determines which design
 4. Use **Fleet → Details → Share with a lab** to grant or revoke another lab's access. Physical configuration stays with the home lab. To print from another lab, select that lab and use its own active label.
 5. Home managers can open **Identity & recovery** to read the device, compare settings, capture a baseline, or download one recovery card. **Download lab cards** produces the entire selected lab's PDF from saved records.
 
+**Transfer home lab** moves a printer permanently within one organization. You need management rights in both labs. Select **Fleet → Details → Transfer home lab**, review the serial and printer ID, then choose the new home. The printer keeps its ID, history and saved configurations. The transfer clears former sharing grants, bench and label choices. Rediscover in the destination if its configured targets do not include the old address. Set the new bench and label defaults before use.
+
 ## Explore without office printers
 
 Open **Discovery → Simulated printers**. A separate worker and database are required. A failed live scan never enables simulation automatically.
@@ -34,6 +36,8 @@ Open **Discovery → Simulated printers**. A separate worker and database are re
 * Activate one or both drafts. Edit the silent device to make it ready. Use **Move IP** on a known printer. Scan again. The moved printer keeps its ID and the newly reachable one gets its own draft.
 * **Actions** reads a virtual device, assigns its issued P2, clears its metadata, supplies a conflicting simulated P2 or captures ZPL locally. The copy of P2 always comes from that simulation registry. The reused-address scenario replaces the first chassis between scans.
 * **Actions → Preview public example** renders synthetic data for the selected virtual head. Capture the preview to see its source, public revision and simulated printer ID in the session. Captures disappear when the session ends.
+* To preview a private design, activate a version in the selected lab first. Choose the active design and enter synthetic field values. The capture uses the selected virtual printhead. A change in the active version requires another preview.
+* Save a virtual configuration, change sensing or thermal settings, then open recovery. Compare saved and reported values. Confirm the supported settings to restore. Width and feed length are observations. A simulated send records what the worker sent.
 * Reopen a running session from the same lab. **Stop session** closes its listeners. Each new session uses an empty registry namespace. Historical records remain in the dedicated database. Nothing from simulation appears in the live print chooser or Kahlo.
 
 ## Design and activate a label

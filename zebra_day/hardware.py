@@ -206,7 +206,7 @@ def restore_settings(fields: dict[str, str], model: str) -> dict[str, str]:
                                  ("print_mode", "^MM", _MODE)):
         if fields.get(key) in choices:
             commands[key] = prefix + choices[fields[key]]
-    family = model.upper().split("-")[0]
+    family = model.upper().split("-")[0].split()[0]
     sensor = {"TRANSMISSIVE": "T", "REFLECTIVE": "R"}.get(fields.get("sensor"))
     if family in {"ZT230", "ZD421", "ZD621"} and sensor:
         commands["sensor"] = "^JS" + sensor

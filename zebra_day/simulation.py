@@ -28,6 +28,8 @@ class Profile(BaseModel):
     length: int = Field(default=240, gt=0, le=65535)
     width: int = Field(default=800, gt=0, le=65535)
     tracking: Literal["GAP/NOTCH", "MARK", "CONTINUOUS"] = "GAP/NOTCH"
+    method: Literal["THERMAL-TRANS.", "DIRECT-THERMAL"] = "THERMAL-TRANS."
+    sensor: Literal["TRANSMISSIVE", "REFLECTIVE"] = "TRANSMISSIVE"
 
 
 class Selection(BaseModel):
@@ -40,7 +42,8 @@ class Selection(BaseModel):
 class Control(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["start", "list", "status", "change", "move", "scan", "activate", "refresh",
-                    "assign", "reset", "conflict", "preview", "capture", "stop", "cancel"]
+                    "assign", "reset", "conflict", "preview", "capture", "stop", "cancel",
+                    "backup", "compare", "restore", "configurations"]
     session: str = ""
     scenario: Literal["custom", "duplicate", "occupied", "unsupported"] = "custom"
     profiles: list[Profile] = Field(default_factory=list, max_length=254)
@@ -49,6 +52,10 @@ class Control(BaseModel):
     label: str = ""
     sample: str = ""
     preview_id: str = ""
+    design: str = ""
+    density: Literal[8, 12, 24] | None = None
+    values: dict[str, str] = Field(default_factory=dict)
+    snapshot: str = ""
 
 
 class Session:
@@ -86,6 +93,7 @@ class Session:
     def apply(profile, entry):
         profile.model = entry.model + " ZPL"
         profile.dots_per_mm = entry.density
+        profile.method, profile.sensor = entry.method, entry.sensor
         profile.length, profile.width, profile.tracking = entry.length, entry.width, entry.tracking
         for flag in ("silent", "paper_out", "ribbon_out", "head_up", "paused", "buffer_full", "web_only"):
             setattr(profile, flag, flag == entry.state)
@@ -106,7 +114,7 @@ class Session:
     def summary(self):
         return {"session": self.key, "lab": self.origin, "devices": len(self.devices)}
 
-    def run(self, command):
+    def run(self, command, private_job=None):
         if command.action == "cancel":
             self.cancel.set()
             return {"state": "cancel_requested"}
@@ -178,40 +186,63 @@ class Session:
                         from zebra_day.device_metadata import apply
                         data["metadata"] = apply(self.client.repository, matched, str(uuid4()),
                                                  {"zebra_euid": ""}, None, None, True)
-                    elif action == "refresh":
+                    elif action == "configurations":
+                        data["snapshots"] = self.client.repository.configurations(self.lab, matched.euid)
+                    elif action == "restore":
+                        if not command.snapshot:
+                            raise ValueError("Select a saved simulation configuration")
+                        data["recovery"] = self.client._apply_settings(
+                            matched, str(uuid4()), "restore", command.snapshot)
+                    elif action in {"refresh", "backup", "compare"}:
                         from zebra_day.hardware import observed
                         from zebra_day.cmd_mgr import ZebraPrinter
-                        self.observations[dev.host] = observed(
+                        current = observed(
                             dev.host, matched.serial, ZebraPrinter.DEFAULT_TIMEOUT,
                             expected_marker=matched.euid)
+                        self.observations[dev.host] = current
+                        if action == "backup":
+                            if matched.identity_review or matched.status != "active":
+                                raise ValueError("Select an active, identified virtual printer")
+                            data["backup"] = self.client.repository.retain_observation(
+                                matched, current, capture=True)
+                        elif action == "compare":
+                            saved = self.client.repository.configuration(self.lab, matched.euid, command.snapshot)
+                            data["comparison"] = self.client.compare_readings(saved, current, command.snapshot)
                     elif action in {"preview", "capture"}:
                         if matched.status != "active" or profile.silent or profile.web_only:
                             raise ValueError("Select an active and responding virtual printer")
                         if matched.identity_review or (profile.zebra_euid and profile.zebra_euid != matched.euid):
                             raise ValueError("Resolve the identity conflict")
                         # Capture is local. There is deliberately no live dispatch route.
-                        destination = (dev.host, matched.euid, profile.dots_per_mm)
+                        destination = (dev.host, matched.euid, profile.dots_per_mm, profile.width)
+                        if private_job is not None and private_job["density"] != profile.dots_per_mm:
+                            raise ValueError("The virtual printhead changed. Preview again.")
                         if action == "preview":
-                            from zebra_day.label_library import Artwork, catalogue
-                            entry = catalogue()[command.sample]
-                            art = Artwork.model_validate(entry["art"])
-                            if round(art.width * profile.dots_per_mm) > profile.width:
-                                raise ValueError("This example exceeds the virtual print width")
-                            preview = {"preview_id": uuid4().hex, "name": art.name,
-                                       "revision": entry["revision"], "width": art.width,
-                                       "height": art.height, "density": profile.dots_per_mm,
-                                       "label": art.render(profile.dots_per_mm, art.samples)}
-                            self.previews[command.device] = (destination, preview)
+                            if private_job is not None:
+                                preview = {k: v for k, v in private_job.items() if k != "activation"}
+                                preview["private"] = True
+                            else:
+                                from zebra_day.label_library import Artwork, catalogue
+                                entry = catalogue()[command.sample]
+                                art = Artwork.model_validate(entry["art"])
+                                preview = {"name": art.name, "revision": entry["revision"],
+                                           "width": art.width, "height": art.height,
+                                           "density": profile.dots_per_mm,
+                                           "label": art.render(profile.dots_per_mm, art.samples)}
+                            if round(preview["width"] * profile.dots_per_mm) > profile.width:
+                                raise ValueError("This label exceeds the virtual print width")
+                            preview["preview_id"] = uuid4().hex
+                            self.previews[command.device] = (destination, preview, private_job)
                             data["preview"] = preview
                         else:
                             if command.preview_id:
                                 pending = self.previews.get(command.device)
                                 if (not pending or pending[0] != destination or
-                                        pending[1]["preview_id"] != command.preview_id):
+                                        pending[1]["preview_id"] != command.preview_id or pending[2] != private_job):
                                     raise ValueError("Preview this virtual destination again")
-                                _, captured = self.previews.pop(command.device)
+                                _, captured, _ = self.previews.pop(command.device)
                             else:
-                                if not command.label.strip():
+                                if private_job is not None or not command.label.strip():
                                     raise ValueError("Supply a format to capture")
                                 captured = {"name": "One-off ZPL", "revision": None, "label": command.label}
                             profile.last_format = captured["label"]
@@ -270,7 +301,7 @@ def build_worker(client):
                 if command.action == "stop":
                     target.close()
                     return {"state": "stopped"}
-                return target.run(command)
+                return target.run(command, payload.get("private_job"))
             except (ValueError, OSError, KeyError) as error:
                 raise HTTPException(409, str(error)) from error
     return app

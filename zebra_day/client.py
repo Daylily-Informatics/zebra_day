@@ -35,16 +35,21 @@ _log = get_logger(__name__)
 _write_attribution: ContextVar[Any | None] = ContextVar("zebra_write_attribution", default=None)
 
 
+_authenticated_roles: ContextVar[tuple[str, ...]] = ContextVar("zebra_roles", default=())
+
+
 @contextmanager
-def attribution_scope(actor):
+def attribution_scope(actor, *, roles=()):
     """Bind one verified HTTP or CLI initiator to this execution context."""
     security = _tapdb_import("daylily_tapdb.security_context")
     if not isinstance(actor, security.Attribution) or actor.service_identity != "zebra-day":
         raise ValueError("Zebra Day requires an explicit attribution envelope")
     token = _write_attribution.set(actor)
+    role_token = _authenticated_roles.set(tuple(roles) if actor.actor_kind == "human" else ())
     try:
         yield actor
     finally:
+        _authenticated_roles.reset(role_token)
         _write_attribution.reset(token)
 
 
@@ -909,10 +914,10 @@ class ZebraDayClient(PrinterRecovery):
         if not zpl_content and scope.library == "versioned":
             from zebra_day.label_library import resolve
             from zebra_day.monitoring import latest
-            template_name, _ = self._resolve_template_name(resolved_style)
             observation = latest(self, printer_record)
             density = observation["identity"].get("dots_per_mm")
-            zpl_string, version = resolve(self, lab, template_name, density, fields)
+            zpl_string, version = resolve(self, lab, resolved_style, density, fields)
+            template_name = version["name"]
             width = observation["media"].get("configured_print_width_dots")
             if width and round(version["width"] * density) > width:
                 raise ValueError("Artwork exceeds the reported print width")

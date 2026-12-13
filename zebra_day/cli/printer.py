@@ -207,6 +207,16 @@ def calibrate(printer_euid: str, lab: str = typer.Option(..., "--lab"),
     _control(lab, printer_euid, "calibrate", request_id)
 
 
+@printer_app.command("transfer")
+def transfer(printer_euid: str, lab: str = typer.Option(..., "--lab"),
+             destination: str = typer.Option(..., "--destination"),
+             revision: int = typer.Option(..., "--expected-revision")) -> None:
+    """Move a printer to a new home. Ends printer sharing and clears lab-specific defaults."""
+    from zebra_day.fleet_store import transfer_home
+    with cli_attribution_scope():
+        _show(transfer_home(ZebraDayClient.from_context(), lab, printer_euid, destination, revision))
+
+
 @printer_app.command("collect")
 def collect(wake_seconds: int | None = typer.Option(None, "--wake-seconds", min=1)) -> None:
     """Collect once, or run the foreground collector at the supplied cadence."""
@@ -228,6 +238,7 @@ def register(registry: CommandRegistry, spec: CliSpec) -> None:
         "printer",
         "Printer fleet operations",
         [
+            ("transfer", transfer, REQUIRED_MUTATING_JSON),
             ("collect", collect, REQUIRED_MUTATING_JSON),
             ("list", list_printers, REQUIRED_JSON),
             ("scan", scan, REQUIRED_MUTATING_JSON),

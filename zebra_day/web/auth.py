@@ -837,7 +837,7 @@ class CognitoAuthMiddleware(BaseHTTPMiddleware):
         )
         token = set_invocation_attribution(actor)
         try:
-            with attribution_scope(actor):
+            with attribution_scope(actor, roles=user.get('roles') or ()):
                 return await call_next(request)  # type: ignore[no-any-return]
         finally:
             reset_invocation_attribution(token)

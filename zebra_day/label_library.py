@@ -101,11 +101,30 @@ def catalogue():
     return json.loads(root.read_text(encoding="utf-8"))
 
 
-def _visible(db, lab):
+def _visible(db, lab, access):
     home = db.lab(lab)
     owned = db.children(home, "owns_design", "design").all()
     granted = db.grants(lab, "design")
-    return owned + [db.by_id("design", uid) for uid in granted]
+    organization = access.organization(lab)
+    for uid in granted:
+        design = db.by_id("design", uid)
+        if db.parents(design, "owns_design", "lab").one().name in organization:
+            owned.append(design)
+    return owned
+
+
+def _named(db, lab, access, name):
+    visible = _visible(db, lab, access)
+    matched = [d for d in visible if d.name.split("/", 1)[1] == name]
+    binding = db.children(db.lab(lab), "binds_profile", "profile-binding").filter(
+        db.model.name == lab + "/" + name).one_or_none()
+    if binding:
+        design = db.parents(binding, "routes_to_design", "design").one()
+        if design not in visible:
+            raise ValueError("The mapped design is no longer shared with this lab")
+        if design not in matched:
+            matched.append(design)
+    return matched
 
 
 def _editions(db, design):
@@ -134,7 +153,7 @@ def library(client, lab):
     access.require(lab, "view")
     with store(client) as db:
         result = []
-        for design in _visible(db, lab):
+        for design in _visible(db, lab, access):
             event, active = _choice(db, lab, design)
             can_review = access.allows(lab, "design") or access.allows(lab, "activate")
             versions = _editions(db, design) if can_review else ([active] if active else [])
@@ -148,7 +167,7 @@ def library(client, lab):
         return result
 
 
-def save(client, lab, art: Artwork, *, previous=None, activate=False, origin=None):
+def save(client, lab, art: Artwork, *, previous=None, activate=False, origin=None, migration=None):
     access = policy(client)
     if not (activate and origin and "key" in origin):
         access.require(lab, "design")
@@ -156,7 +175,9 @@ def save(client, lab, art: Artwork, *, previous=None, activate=False, origin=Non
         access.require(lab, "activate")
     with store(client, True) as db:
         lock(db.db, "labels/" + access.fleet.labs[lab].organization)
-        existing = [d for d in _visible(db, lab) if d.name.split("/", 1)[1] == art.name]
+        existing = _named(db, lab, access, art.name)
+        if any(d.name.split("/", 1)[1] != art.name for d in existing):
+            raise ValueError("This name is reserved by a migrated profile")
         if len(existing) > 1:
             raise RevisionConflict("Resolve duplicate label names before saving")
         if existing:
@@ -180,6 +201,9 @@ def save(client, lab, art: Artwork, *, previous=None, activate=False, origin=Non
         edition = db.create("edition", {"art": art.model_dump(), "number": number,
                             "by": access.key, "at": datetime.now(timezone.utc).isoformat(),
                             "origin": origin}, parents=[(design, "has_edition")])
+        if migration is not None:
+            from zebra_day.library_migration import bind
+            bind(db, lab, access, design, edition, migration)
         if activate:
             _activate(db, lab, edition, access.key)
         return {"id": edition.euid, "number": number, "active": activate}
@@ -198,7 +222,7 @@ def activate_version(client, lab, edition):
     with store(client, True) as db:
         version = db.by_id("edition", edition)
         design = db.parents(version, "has_edition", "design").one()
-        if design not in _visible(db, lab):
+        if design not in _visible(db, lab, access):
             raise PermissionError("Design is not shared with the target lab")
         event = _activate(db, lab, version, access.key)
         return {"id": version.euid, "activation": event.euid}
@@ -214,15 +238,17 @@ def share_design(client, lab, uid, recipient, enabled):
         design = db.by_id("design", uid)
         if db.parents(design, "owns_design", "lab").one().name != lab:
             raise PermissionError("Share from the owning lab")
-        if enabled and any(d.uid != design.uid and d.name.split("/", 1)[1] == design.name.split("/", 1)[1]
-                           for d in _visible(db, recipient)):
+        if enabled and any(d.uid != design.uid for d in _named(
+                db, recipient, access, design.name.split("/", 1)[1])):
             raise ValueError("Target lab already has a design with this name")
         db.share(design, recipient, enabled)
 
 
 def resolve(client, lab, name, density, fields):
+    access = policy(client)
+    access.require(lab, "view")
     with store(client) as db:
-        designs = [d for d in _visible(db, lab) if d.name.split("/", 1)[1] == name]
+        designs = _named(db, lab, access, name)
         if len(designs) != 1:
             raise ValueError("Select a unique label shared with this lab")
         event, edition = _choice(db, lab, designs[0])
@@ -231,6 +257,9 @@ def resolve(client, lab, name, density, fields):
         art = Artwork.model_validate(properties(edition)["art"])
         if not density:
             raise ValueError("Read the printer first to determine head density")
-        return art.render(density, fields), {"version": edition.euid, "activation": event.euid,
+        if (properties(edition).get("origin") or {}).get("kind") == "existing":
+            from zebra_day.printer_protocol import template_fields
+            fields = template_fields(name, fields)
+        return art.render(density, fields), {"name": art.name, "version": edition.euid, "activation": event.euid,
                                            "number": properties(edition)["number"],
                                            "width": art.width, "height": art.height, "density": density}

@@ -142,6 +142,35 @@ def library(lab: str = typer.Option(..., "--lab")) -> None:
                             ", ".join(v["id"] for v in row["versions"]))
 
 
+@template_app.command("migration")
+def migration(lab: str = typer.Option(..., "--lab")) -> None:
+    """Report the source revisions, graphics, mapped profiles and defaults for one lab."""
+    with cli_attribution_scope():
+        from zebra_day.library_migration import inventory
+        report = inventory(ZebraDayClient.from_context(), lab)
+    if get_context().json_mode:
+        ccyo_out.emit_json(report)
+    else:
+        for name, route in report["routes"].items():
+            ccyo_out.bullet(f"{name} → {route['source']} · {route['status']}")
+        for row in report["printers"]:
+            ccyo_out.bullet(f"{row['printer']} · default {row['default'] or 'Unassigned'}")
+
+
+@template_app.command("import-existing")
+def import_existing(lab: str = typer.Option(..., "--lab"),
+                    source: Path = typer.Option(..., "--file", exists=True, dir_okay=False)) -> None:
+    """Import one reviewed migration JSON document as an inactive private version."""
+    from zebra_day.library_migration import ImportSource, import_source
+    with cli_attribution_scope():
+        result = import_source(ZebraDayClient.from_context(), lab,
+                               ImportSource.model_validate_json(source.read_bytes()))
+    if get_context().json_mode:
+        ccyo_out.emit_json(result)
+    else:
+        ccyo_out.success(f"Saved private version {result['id']}. Activation is separate.")
+
+
 def register(registry: CommandRegistry, spec: CliSpec) -> None:
     _ = spec
     register_group_commands(
@@ -150,6 +179,8 @@ def register(registry: CommandRegistry, spec: CliSpec) -> None:
         "Template operations",
         [
             ("activate", activate, REQUIRED_MUTATING),
+            ("migration", migration, REQUIRED_JSON),
+            ("import-existing", import_existing, REQUIRED_MUTATING),
             ("library", library, REQUIRED_JSON),
             ("list", list_templates, REQUIRED_JSON),
             ("show", show, REQUIRED_JSON),

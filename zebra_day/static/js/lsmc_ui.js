@@ -58,6 +58,7 @@
   }
 
   async function syncThemeFromBroker(select, globalCheckbox) {
+    if (document.getElementById("appearance")?.dataset.broker !== "yes") return;
     const response = await fetch("/api/v1/me/preferences", { credentials: "same-origin" });
     if (!response.ok) return;
     const payload = await response.json();
@@ -84,6 +85,7 @@
   });
 
   async function persistThemeToBroker(theme) {
+    if (document.getElementById("appearance")?.dataset.broker !== "yes") return;
     const body = isGlobalThemeMode() ? { theme } : { service_themes: { [service]: theme } };
     await fetch("/api/v1/me/preferences", {
       method: "PUT",
@@ -133,7 +135,7 @@
     });
 
     wrap.append(label, modeLabel);
-    document.body.appendChild(wrap);
+    document.getElementById("appearance").appendChild(wrap);
     syncThemeFromBroker(select, globalCheckbox).catch(() => {});
   }
 

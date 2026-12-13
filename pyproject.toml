@@ -81,6 +81,7 @@ zebra_day = [
     "docs/*.md",
     "docs/*.pdf",
     "etc/*",
+    "etc/tapdb_templates/zebra_day/*.json",
     "etc/label_styles/*",
     "etc/label_styles/tmps/*",
     "etc/old_printer_config/*",

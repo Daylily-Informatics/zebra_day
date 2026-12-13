@@ -309,6 +309,10 @@ class PrinterRecovery:
         self._registered_device(lab, euid)
         saved = self.repository.configuration(lab, euid, snapshot)
         live = self.observe_printer(lab, euid)
+        return self.compare_readings(saved, live, snapshot)
+
+    @staticmethod
+    def compare_readings(saved, live, snapshot):
         if any(saved["identity"][key] != live["identity"][key] for key in ("model", "serial", "dots_per_mm")):
             raise hardware.ChassisConflict("Saved configuration belongs to a different chassis or printhead")
         before, now = saved["report_fields"], live["report_fields"]
@@ -321,18 +325,21 @@ class PrinterRecovery:
 
     def operate_printer(self, lab, euid, action, request_id, snapshot=None):
         from zebra_day.client import require_write_attribution
-        from zebra_day.cmd_mgr import ZebraPrinter
 
         require_write_attribution()
         request_id = str(UUID(str(request_id)))
         if action not in {"restore", "calibrate"} or (action == "restore") != bool(snapshot):
             raise ValueError("Restore requires a saved configuration. Calibration takes no configuration.")
         printer = self._registered_device(lab, euid)
+        return self._apply_settings(printer, request_id, action, snapshot)
+
+    def _apply_settings(self, printer, request_id, action, snapshot):
+        from zebra_day.cmd_mgr import ZebraPrinter
         if printer.identity_review:
             raise hardware.ChassisConflict("Resolve the printer identity in Discovery first")
         if printer.status != "active":
             raise hardware.ChassisConflict("Activate this printer before changing its settings")
-        saved = self.repository.configuration(lab, euid, snapshot) if snapshot else None
+        saved = self.repository.configuration(printer.lab, printer.euid, snapshot) if snapshot else None
         command = "~JC"
         if saved:
             settings = hardware.restore_settings(saved["report_fields"], saved["identity"]["model"])

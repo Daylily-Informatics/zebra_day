@@ -59,6 +59,8 @@ class PrinterProfile:
     length: int = 240
     width: int = 800
     tracking: str = "GAP/NOTCH"
+    method: str = "THERMAL-TRANS."
+    sensor: str = "TRANSMISSIVE"
     location: str | None = ""
     aquarium_id: str | None = ""
     zebra_euid: str | None = ""
@@ -145,12 +147,22 @@ def _build_zpl_response(cmd: str, p: PrinterProfile) -> str | None:
             f"{p.tracking}           MEDIA TYPE\r\n"
             f"{p.length:04d}                LABEL LENGTH\r\n"
             f"{p.width:04d}                PRINT WIDTH\r\n"
-            "THERMAL-TRANS.      PRINT METHOD\r\n"
-            "TRANSMISSIVE        SENSOR SELECT\r\n"
+            f"{p.method}      PRINT METHOD\r\n"
+            f"{p.sensor}        SENSOR SELECT\r\n"
             "CALIBRATION         HEAD CLOSE\r\n"
             f"Memory: {p.memory}\r\n"
             f"Label Count: {p.label_count}\r\n\x03"
         )
+    if cmd.startswith("^XA") and cmd.endswith("^JUS^XZ"):
+        # Apply only the settings reported by this simulated model.
+        for code, value in re.findall(r"\^(MN|MT|JS)([A-Z])", cmd):
+            if code == "MN":
+                p.tracking = {"N": "CONTINUOUS", "W": "GAP/NOTCH", "M": "MARK"}[value]
+            elif code == "MT":
+                p.method = {"D": "DIRECT-THERMAL", "T": "THERMAL-TRANS."}[value]
+            elif code == "JS":
+                p.sensor = {"T": "TRANSMISSIVE", "R": "REFLECTIVE"}[value]
+        return ""
     if cmd.startswith("^XA") and "^XZ" in cmd:
         p.last_format = cmd
         p.label_count += 1

@@ -10,7 +10,7 @@ from daylily_tapdb.services import object_operations as ops
 KINDS = {"printer-grant": "fleet", "reading": "fleet", "monitor": "fleet",
          "site-rate": "fleet", "design": "labels", "edition": "labels",
          "activation": "labels", "design-grant": "labels", "organization": "fleet",
-         "site": "fleet"}
+         "site": "fleet", "profile-binding": "labels"}
 
 
 def properties(row):
@@ -103,7 +103,7 @@ class Store:
 
     def bind_home(self, printer, code):
         home = self.lab(code)
-        parent = self.parents(printer, "owns_printer", "lab").one_or_none()
+        parent = self.parents(printer, "owns_printer", "lab").filter(Edge.bstatus == "active").one_or_none()
         if parent and parent.uid != home.uid:
             raise ValueError("Printer belongs to another home lab")
         if not parent:
@@ -134,3 +134,62 @@ class Store:
 def store(client, write=False):
     with client.repository._session(commit=write) as session:
         yield Store(client.repository, session)
+
+
+def transfer_home(client, source, uid, destination, revision):
+    """Transfer one chassis and its history without changing any device setting."""
+    from zebra_day.client import _stable_name
+    from zebra_day.fleet_access import policy
+
+    access = policy(client)
+    origin = access.require(source, "manage")
+    target = access.require(destination, "manage")
+    if source == destination or origin.organization != target.organization:
+        raise ValueError("Choose another lab in the same organization")
+    with store(client, True) as db:
+        lock(db.db, "scope")
+        for code in sorted((source, destination)):
+            lock(db.db, "discovery/" + code)
+        device = client.repository._chassis_row(db.db, source, uid, lock=True)
+        current = dict(device.json_addl)
+        if not current.get("serial") or (current.get("device_manifest") or {}).get("identity_review"):
+            raise ValueError("Resolve the printer identity before transferring it")
+        src, dest = db.lab(source), db.lab(destination)
+        for row in client.repository._chassis_query(db.db, destination):
+            other = row.json_addl
+            if (other["ip_address"] == current["ip_address"] or
+                    other["printer_id"] == current["printer_id"] or
+                    other.get("serial", "").casefold() == current["serial"].casefold()):
+                raise ValueError("The destination already has this address, key or serial")
+        db.bind_scope(source, origin)
+        db.bind_scope(destination, target)
+        links = db.db.query(Edge).filter(Edge.child_instance_uid == device.uid,
+                                         Edge.relationship_type == "owns_printer",
+                                         Edge.is_deleted.is_(False))
+        old = links.filter(Edge.parent_instance_uid == src.uid, Edge.bstatus == "active").one()
+        prior = links.filter(Edge.parent_instance_uid == dest.uid).one_or_none()
+
+        def set_state(edge, status):
+            ops.update_object(db.db, ops.ObjectSelector(uid=edge.uid, record_type="lineage"),
+                              {"bstatus": status}, actor=access.key, dry_run=False,
+                              expected_revision=edge.record_revision)
+
+        # Keep historic ownership edges, configuration history and original job lineage.
+        set_state(old, "transferred")
+        if prior is None:
+            db.link(dest, device, "owns_printer")
+        else:
+            set_state(prior, "active")
+        for grant in db.children(device, "grants_access", "printer-grant"):
+            if properties(grant)["enabled"]:
+                db.update(grant, {"enabled": False})
+        if current["ip_address"] not in {str(ip) for ip in target.discovery}:
+            current["device_manifest"] = {**(current.get("device_manifest") or {}),
+                                          "identity_review": "Rediscover in the new home lab"}
+        current.update(lab=destination, lab_location="", default_label_profile="", label_profiles=[])
+        ops.update_object(db.db, ops.ObjectSelector(uid=device.uid, record_type="instance"),
+                          {"name": _stable_name(destination, current["printer_id"]), "json_addl": current},
+                          actor=access.key, dry_run=False, expected_revision=revision)
+        return {"printer_euid": device.euid, "from_lab": source, "lab": destination,
+                "needs_discovery": bool((current.get("device_manifest") or {}).get("identity_review"))}
+

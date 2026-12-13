@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 
-from zebra_day import label_library as labels, monitoring
+from zebra_day import label_library as labels, library_migration, monitoring
 from zebra_day.discovery import activate, scan
 from zebra_day.fleet_access import policy, SiteRate
 from zebra_day.fleet_store import store
@@ -41,7 +41,7 @@ def scopes(request: Request):
         raise HTTPException(503, "Fleet configuration is missing. Configure labs and grants.")
     registered = set(service.repository.list_labs())
     return [{"code": key, "organization": row.organization, "site": row.site,
-             "rights": sorted(row.grants[access.key]), "library": row.library,
+             "rights": sorted(access.permissions(key)), "library": row.library,
              "targets": len(row.discovery), "registered": key in registered,
              "simulator": bool(access.fleet.simulator_socket and access.allows(key, "simulate"))}
             for key, row in access.fleet.labs.items() if access.allows(key, "view")]
@@ -109,8 +109,20 @@ def share_printer(request: Request, lab: str, uid: str, body: Share):
             printer.lab != lab or (body.enabled and printer.status != "active")):
         raise HTTPException(409, "Share an active printer from its home lab within this organization")
     with store(service, True) as db:
-        db.share(db.by_id("printer", uid), body.recipient, body.enabled)
+        row = service.repository._chassis_row(db.db, lab, uid, lock=True)
+        db.share(row, body.recipient, body.enabled)
     return body
+
+
+class Transfer(BaseModel):
+    destination: str
+    expected_revision: int = Field(ge=0)
+
+
+@router.post("/{lab}/printers/{uid}/transfer")
+def transfer(request: Request, lab: str, uid: str, body: Transfer):
+    from zebra_day.fleet_store import transfer_home
+    return transfer_home(client(request), lab, uid, body.destination, body.expected_revision)
 
 
 class Monitor(BaseModel):
@@ -150,6 +162,17 @@ def control(request: Request, lab: str, body: Control):
     # The browser cannot choose the actor, transport, database or lab namespace.
     payload = {"actor": jsonable_encoder(access.actor), "lab": lab, "admin": access.allows(lab, "manage"),
                "database": service.repository.database_identity, "command": body.model_dump()}
+    if body.design:
+        if body.action not in {"preview", "capture"} or not body.density:
+            raise ValueError("Select a private design and virtual head for preview or capture")
+        access.require(lab, "print")
+        access.require(lab, "view")
+        source, version = labels.resolve(service, lab, body.design, body.density, body.values)
+        # Only the selected label and synthetic inputs cross the private socket.
+        # The worker has neither credentials nor routes to the live registry.
+        payload["private_job"] = {"name": body.design, "label": source, "revision": version["number"],
+                                  "width": version["width"], "height": version["height"],
+                                  "density": version["density"], "activation": version["activation"]}
     try:
         with httpx.Client(transport=httpx.HTTPTransport(uds=path), timeout=None) as rpc:
             response = rpc.post("http://simulation/control", json=payload)
@@ -209,7 +232,7 @@ def share_label(request: Request, lab: str, uid: str, body: Share):
 def preview(request: Request, lab: str, art: labels.Artwork):
     policy(client(request)).require(lab, "view")
     source = art.compile(art.density)
-    rendered = art.render(art.density, art.samples)
+    rendered = art.render(art.density, art.samples) if art.samples or art.mode == "visual" else source
     known = {"XA", "XZ", "FO", "FS", "FD", "BY", "CI", "GB", "GF", "B3", "BC", "BQ",
              "BX", "A0", "AD"}
     missing = sorted(set(re.findall(r"[\^~]([A-Z0-9]{2})", source)) - known)
@@ -237,25 +260,11 @@ def jobs(request: Request, lab: str):
         return sorted(result, key=lambda r: r["submitted_at"] or "", reverse=True)
 
 
-class Migration(BaseModel):
-    name: str
-    width: float
-    height: float
-    density: Literal[8, 12, 24]
-    activate: bool
+@router.get("/{lab}/migration")
+def migration_inventory(request: Request, lab: str):
+    return library_migration.inventory(client(request), lab)
 
 
 @router.post("/{lab}/migrate")
-def migrate(request: Request, lab: str, body: Migration):
-    service = client(request)
-    access = policy(service)
-    scope = access.require(lab, "migrate")
-    if scope.library != "existing":
-        raise HTTPException(409, "This lab has already switched libraries")
-    original = service.get_template(body.name)
-    if not original:
-        raise HTTPException(404, "Source template unavailable")
-    art = labels.Artwork(name=body.name, mode="zpl", source=original["zpl_content"],
-                         width=body.width, height=body.height, density=body.density)
-    return labels.save(service, lab, art, activate=body.activate, origin={
-        "name": body.name, "revision": original["record_revision"], "kind": "existing"})
+def migrate(request: Request, lab: str, body: library_migration.ImportSource):
+    return library_migration.import_source(client(request), lab, body)

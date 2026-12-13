@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 import typer
 from cli_core_yo import ccyo_out
+from cli_core_yo.runtime import get_context
 
 from zebra_day.cli._registry_v2 import REQUIRED_MUTATING, register_group_commands
 from zebra_day.settings import ZebraDaySettings
@@ -51,11 +52,13 @@ def _run_tapdb(settings: ZebraDaySettings, args: list[str]) -> None:
     env["TAPDB_DOMAIN_CODE"] = str(settings.tapdb_domain_code)
     env["TAPDB_DOMAIN_REGISTRY_PATH"] = str(domain_registry_path)
     env["TAPDB_PREFIX_REGISTRY_PATH"] = str(prefix_registry_path)
+    attribution = get_context().invocation.get("attribution")
     result = subprocess.run(
         [
             "tapdb",
             "--config",
             str(tapdb_config_path),
+            *(["--attribution", str(attribution)] if attribution else []),
             *args,
         ],
         env=env,
@@ -208,7 +211,7 @@ def db_passthrough(
 def prepare_templates() -> None:
     """Seed core and Zebra Day templates through TapDB's operator connection."""
     settings = ZebraDaySettings.from_context()
-    pack = Path(__file__).resolve().parents[2] / "config" / "tapdb_templates"
+    pack = Path(__file__).resolve().parents[1] / "etc" / "tapdb_templates"
     if not (pack / "zebra_day" / "templates.json").is_file():
         raise FileNotFoundError(f"Zebra Day TapDB template pack is missing: {pack}")
     _run_tapdb(settings, ["db", "data", "seed", "--config", str(pack), "--include-workflow"])

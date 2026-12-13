@@ -23,4 +23,12 @@
   </template>
 </div>
 {% endblock %}
-{% block extra_scripts %}<script type="module" src="/static/js/workspace.js?v={{ cache_bust }}"></script>{% endblock %}
+{% block extra_scripts %}
+<script type="importmap">
+{"imports":{
+  "/static/js/workbench.js":"/static/js/workbench.js?v={{ cache_bust }}",
+  "/static/js/discovery.js":"/static/js/discovery.js?v={{ cache_bust }}",
+  "/static/js/designer.js":"/static/js/designer.js?v={{ cache_bust }}"
+}}
+</script>
+<script type="module" src="/static/js/workspace.js?v={{ cache_bust }}"></script>{% endblock %}

@@ -36,7 +36,7 @@ function overview(){
     page.innerHTML=title("Labels",`Manage designs and the version used by ${state.lab.code}.`,can?btn("new","New design","zd-primary"):"")+
       `<div class="zd-stack"><div class="zd-tools"><div class="zd-tabs"><button data-act="private" aria-pressed="${tab==="private"}">Private · ${catalog.designs.length}</button><button data-act="public" aria-pressed="${tab==="public"}">Public library</button></div>
       <input type="search" placeholder="Find a name or size…" id="design-search" aria-label="Find a label by name or size">
-      ${allowed("migrate")&&catalog.existing.length?btn("migrate","Import existing template"):""}</div>
+      ${allowed("design")&&allowed("migrate")&&catalog.existing.length?btn("migrate","Import existing template"):""}</div>
       ${state.lab.library==="existing"?'<div class="zd-banner pending">Named jobs still use the existing library until the lab switches to versioned printing.</div>':""}
       ${tab==="public"?'<p>Each import saves a private copy with its assets. Later public edits leave your lab’s choices intact.</p>':""}
       ${items.length?`<div class="zd-rack">${tiles}</div>`:blank("Your private library is empty","Create a design or import a checked-in example.",btn("public","Browse public library","zd-primary"))}<p id="no-match" hidden>No designs match this search.</p></div>`
@@ -232,9 +232,46 @@ async function designAction(value){
         if(!answer)return
         await request("/labels/import",{key:Object.keys(catalog.public)[n],previous:prior?.id||null,activate:!!answer.active})
     }else if(cmd==="migrate"){
-        const answer=await dialog("Import existing source",picker("name","Template",catalog.existing)+field("width","Width in mm","","number","step=.01 required")+field("height","Height in mm","","number","step=.01 required")+picker("density","Dots/mm",[8,12,24])+`<label><input type="checkbox" name="activate">Activate after import</label>`,"Import")
+        const report=await request("/migration")
+        const route=key=>key?esc(report.routes[key]?.status??"Missing source"):"Unassigned"
+        const defaults=report.printers.map(p=>`<tr><td>${esc(p.printer)}</td><td>${esc(p.default||"—")}</td><td>${route(p.default)}</td></tr>`).join("")
+        const routes=Object.entries(report.routes).map(([key,row])=>`<tr><td>${esc(key)}</td><td>${esc(row.source)}</td><td>${route(key)}</td></tr>`).join("")
+        const choice=await dialog("Move labels into "+state.lab.code,
+            "<p>Review each printer default before switching libraries. Active versions still need review for the intended stock.</p>"+
+            table(["Printer","Default","Version"],defaults)+
+            "<details><summary>All names and profiles</summary>"+table(["Name","Source","Version"],routes)+"</details>"+
+            picker("name","Source template",report.templates.map(t=>[t.name,t.name+" · r"+t.revision+" · "+report.routes[t.name].status])),"Review source")
+        if(!choice)return
+        const t=report.templates.find(t=>t.name===choice.name)
+        if(t.shadowed)throw Error("A profile with this name points to another source. Resolve that conflict first.")
+        if(t.unresolved.length)throw Error("Resolve external resources with the template owner before import · "+t.unresolved.join(", "))
+        const refs=report.printers.filter(p=>p.default&&report.routes[p.default].source===t.name)
+        const answer=await dialog("Import "+t.name,
+            `<p>Names to preserve · ${[t.name,...Object.keys(t.profiles)].map(esc).join(", ")}</p>
+             <p>Default on · ${refs.map(p=>esc(p.printer)).join(", ")||"No printers"}</p>`+
+            field("destination","Private design name",t.name,"text","required")+
+            field("width","Artwork width in mm","","number","step=any required")+
+            field("height","Artwork height in mm","","number","step=any required")+
+            picker("density","Source dots/mm",[["","Choose a printhead"],8,12,24])+
+            t.graphics.map((g,i)=>field("graphic"+i,"Original PNG for "+g,"","file",'required accept="image/png"')).join("")+
+            "<p>Save an inactive version. Named jobs and printer assignments stay as they are.</p>","Save private copy")
         if(!answer)return
-        await request("/migrate",{...answer,density:Number(answer.density),activate:!!answer.activate})
+        if(!answer.density)throw Error("Choose the original printhead density.")
+        const graphics=Object.create(null)
+        for(const [i,key] of t.graphics.entries()){
+            graphics[key]=await new Promise((resolve,reject)=>{
+                const reader=new FileReader()
+                reader.onload=()=>resolve(reader.result)
+                reader.onerror=()=>reject(reader.error)
+                reader.readAsDataURL(answer["graphic"+i])
+            })
+        }
+        const prior=catalog.designs.find(d=>d.name===answer.destination)?.versions[0]
+        if(prior&&!await dialog("Add a version to "+answer.destination+"?","<p>The current version will remain in history. Existing activations stay unchanged.</p>","Add version"))return
+        await request("/migrate",{name:t.name,revision:t.revision,destination:answer.destination,
+            profiles:t.profiles,width:Number(answer.width),height:Number(answer.height),density:Number(answer.density),
+            graphics,previous:prior?.id||null})
+        note("Private version saved. Activate it in this lab after review.")
     }else if(cmd==="save"){
         await request("/labels",{art:artwork(),previous:base});note("Private version saved. Activation is separate.")
     }else if(cmd==="visual"){

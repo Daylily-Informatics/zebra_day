@@ -26,10 +26,10 @@ Use `ZebraDayApiClient` for a remote deployment. The service administrator suppl
 
 | I want to… | Guide |
 | --- | --- |
-| Configure lab access, simulation, monitoring and Kahlo | [Fleet setup](https://github.com/Daylily-Informatics/zebra_day/blob/10.3.0/zebra_day/docs/fleet_setup.md) |
-| Find or simulate printers, design and activate labels, submit a job | [Operator’s guide](https://github.com/Daylily-Informatics/zebra_day/blob/10.3.0/zebra_day/docs/zebra_day_ui_guide.md) |
-| Submit one job, handle a timeout, or edit a record using its revision | [Python and HTTP API guide](https://github.com/Daylily-Informatics/zebra_day/blob/10.3.0/zebra_day/docs/programatic_guide.md) |
-| Understand the hosted architecture, persistence, network routing and local CLI | [Running Zebra Day](https://github.com/Daylily-Informatics/zebra_day/blob/10.3.0/zebra_day/docs/hosted_operations.md) |
-| Read loaded media, capture working settings and recover a printer by serial | [Printer and media guide](https://github.com/Daylily-Informatics/zebra_day/blob/10.3.0/zebra_day/docs/hardware_config_guide.md) |
+| Configure lab access, simulation, monitoring and Kahlo | [Fleet setup](https://github.com/Daylily-Informatics/zebra_day/blob/10.3.1/zebra_day/docs/fleet_setup.md) |
+| Find or simulate printers, design and activate labels, submit a job | [Operator’s guide](https://github.com/Daylily-Informatics/zebra_day/blob/10.3.1/zebra_day/docs/zebra_day_ui_guide.md) |
+| Submit one job, handle a timeout, or edit a record using its revision | [Python and HTTP API guide](https://github.com/Daylily-Informatics/zebra_day/blob/10.3.1/zebra_day/docs/programatic_guide.md) |
+| Understand the hosted architecture, persistence, network routing and local CLI | [Running Zebra Day](https://github.com/Daylily-Informatics/zebra_day/blob/10.3.1/zebra_day/docs/hosted_operations.md) |
+| Read loaded media, capture working settings and recover a printer by serial | [Printer and media guide](https://github.com/Daylily-Informatics/zebra_day/blob/10.3.1/zebra_day/docs/hardware_config_guide.md) |
 
-The installed guides are available through `importlib.resources.files("zebra_day").joinpath("docs")`. Historical design notes are indexed separately in the [repository documentation](https://github.com/Daylily-Informatics/zebra_day/blob/10.3.0/docs/README.md).
+The installed guides are available through `importlib.resources.files("zebra_day").joinpath("docs")`. Historical design notes are indexed separately in the [repository documentation](https://github.com/Daylily-Informatics/zebra_day/blob/10.3.1/docs/README.md).

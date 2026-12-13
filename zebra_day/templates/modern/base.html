@@ -32,6 +32,7 @@
           <div>
             <b>{{ user_name or 'Zebra Day' }}</b>
             <small>{{ auth_mode }} · {{ storage_mode | upper }} · {{ tapdb_namespace }}</small>
+            <div id="appearance" data-broker="{{ 'yes' if auth_mode == 'external_broker' and is_authenticated else 'no' }}"></div>
             <a href="/config">Configuration</a>
             {% if is_admin %}<a href="/admin">Administration</a>{% endif %}
             <a href="/docs">API documentation</a>

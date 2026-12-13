@@ -44,6 +44,15 @@ fleet:
   simulator_socket: /run/zebra-simulation/control.sock
 ```
 
+A lab may also define `role_grants` keyed by authentication issuer and verified human role. For example, add the following inside the lab mapping. Named grants and role grants combine within that lab. Service tokens and CLI attribution files cannot supply browser roles. Grant CLI identities separately.
+
+```yaml
+role_grants:
+  "https://login.example.org/auth/login":
+    OPERATOR: [view, print]
+    ADMIN: [view, print, manage, design, share, activate, migrate, simulate]
+```
+
 Use the exact attribution issuer and subject separated by a vertical bar. For broker login the issuer is the configured broker login URL. The service token, Bloom and Atlas subjects are `service_token`, `bloom` and `atlas_labels` under the `zebra-day` issuer. Map each required integration explicitly to its own labs. An issuer with the same subject as a different issuer has no implicit grant. Existing route-level token restrictions and operator roles still apply.
 
 | Grant | Scope |
@@ -62,7 +71,14 @@ Use distinct lab and site codes within the registry. Never assign a site to two 
 
 ## Move existing designs
 
-The original mutable catalogue is a single organizational resource. Only one organization can use `library: existing`. An edit to that catalogue requires activation access to all its consuming labs. Choose **Labels → Import existing template**, supply the dimensions and native head density, and save the private copy. Resolve external printer assets and ambiguous names with the owner before activation. Select explicit mappings for printer defaults and label profiles. Activate the required versions independently in each lab, then set `library: versioned` for that lab. The managed runtime must be reconfigured to apply YAML changes.
+The original mutable catalogue is a single organizational resource. Only one organization can use `library: existing`. An edit to that catalogue requires activation access to all its consuming labs. Use the following sequence for each lab.
+
+1. Open **Labels → Import existing template** to see each printer default, profile and activation state. An empty default has no implied size or design. The CLI inventory is `zday template migration --lab LAB`. Use JSON output for revision numbers and asset names.
+2. Select the original template and review the names and affected printers. Enter artwork dimensions and printhead density. Supply the matching PNG for each simple `^XG` graphic reference. The copy contains the resulting inline bitmap. Resolve downloaded fonts, stored formats and other external dependencies with the owner first.
+3. Save the inactive copy. The original source and its profile mappings remain in place. The private edition records the imported revisions. Lab-specific bindings preserve the original profile and template names even when the private design has a different name.
+4. Preview with representative fields, activate the desired version in each lab and review the default and profile list. Resolve ambiguous names, missing graphics and unknown sizes before switching. Select `library: versioned` in the managed configuration and apply it to that lab. Later edits to the original catalogue cannot redirect versioned jobs.
+
+The CLI command `zday template import-existing --lab LAB --file FILE` takes the same JSON as `POST /api/v1/fleet/{lab}/migrate`. Supply `name`, `revision`, `profiles` and the source's graphic names from `GET /api/v1/fleet/{lab}/migration`, a private `destination`, `width` and `height` in millimeters, and `density` in dots/mm. The `graphics` object maps graphic names to base64 PNG data. Pass the latest private edition ID as `previous` when adding a version.
 
 A new public contribution uses the reviewed export's `art` object, a maintainer-selected catalogue key, an explicit revision and license in the checked-in public collection. Increment the revision when changing it. Public edits never mutate private copies.
 

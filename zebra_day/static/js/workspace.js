@@ -90,6 +90,10 @@ function roster(){
         <td><div class="zd-actions">${action}${btn("detail:"+i,"Details","zd-plain")}</div></td></tr>`
     }).join("")):blank(rows.length?"No matching printers":"No printers registered",rows.length?"Choose a different filter or search.":"Discover printers on your configured site network or start an isolated simulation.",rows.length?"":'<a class="zd-button zd-primary" href="/discovery">Open Discovery</a>')
 }
+function transferChoices(){
+    return state.scopes.filter(s=>s.registered&&s.organization===state.lab.organization&&
+        s.code!==state.lab.code&&s.rights.includes("manage")).map(s=>s.code)
+}
 function details(r){
     const editable=!!r.path&&permits(r,"manage")&&r.home===state.lab.code
     const m=r.media, facts={"Serial":r.serial,"Zebra Day ID":r.id,"Address":r.address,"Home lab":r.home,"Last attempt":time(r.last_attempt),"Last good reading":time(r.observed_at),
@@ -102,7 +106,8 @@ function details(r){
     ${btn("read:"+idx,"Refresh now","",r.status!=="active")}
     <a class="zd-button" href="/jobs?lab=${encodeURIComponent(r.visibleIn)}&printer_euid=${encodeURIComponent(r.id)}">Jobs in ${esc(r.visibleIn)}</a>
     ${editable?btn("edit:"+idx,"Edit name and location")+btn("interval:"+idx,"Monitoring interval")+
-        (siblings().length?btn("share:"+idx,"Share with a lab"):""):""}
+        (siblings().length&&r.status==="active"?btn("share:"+idx,"Share with a lab"):"")+
+        (transferChoices().length?btn("transfer:"+idx,"Transfer home lab","zd-plain"):""):""}
     </div><div class="zd-panel zd-pad zd-stack"><h2>Device and stock</h2><div class="zd-pair">${Object.entries(facts).map(([key,value])=>`<div><small>${key}</small><p><b>${esc(value??"Unknown")}</b></p></div>`).join("")}</div>
     <p>Feed length follows the paper path. Configured width is a printer setting. Neither identifies a stock SKU.</p></div></div>`
 }
@@ -149,6 +154,14 @@ async function action(value){
         const input=await dialog("Printer access",picker("recipient","Lab",siblings())+picker("right","Access",[["on","Grant printing"],["off","Revoke printing"]]))
         if(!input)return
         await request(`/printers/${r.id}/share`,{recipient:input.recipient,enabled:input.right==="on"})
+    }else if(act==="transfer"){
+        const choice=await dialog("Transfer home lab",`<p><b>${esc(r.name)}</b> · ${esc(r.serial)} · ${esc(r.id)}</p>
+            <p>${esc(r.home)} will lose ownership. This ends current shares and clears the bench and default label choices. Jobs and saved configurations keep their history. The device itself will not change.</p>`+
+            picker("destination","New home",transferChoices()),"Transfer printer")
+        if(!choice)return
+        const moved=await request("/printers/"+encodeURIComponent(r.id)+"/transfer",{...choice,expected_revision:r.revision})
+        note("Transferred to "+moved.lab+(moved.needs_discovery?". Run Discovery in that lab before printing.":"."))
+        return fleet()
     }else if(act==="edit"){
         const input=await dialog("Printer details",field("printer_name","Display name",r.name)+field("lab_location","Room or bench",r.location))
         if(!input)return

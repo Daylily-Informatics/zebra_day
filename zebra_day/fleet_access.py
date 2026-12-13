@@ -14,6 +14,8 @@ class Lab(BaseModel):
     organization: str = Field(min_length=1)
     site: str = Field(min_length=1)
     grants: dict[str, set[Permission]]
+    # Authentication issuer → verified human role → lab permissions.
+    role_grants: dict[str, dict[str, set[Permission]]] = Field(default_factory=dict)
     discovery: list[IPv4Address]
     http_port: int | None = Field(None, ge=1, le=65535)
     library: Literal["existing", "versioned"]
@@ -55,14 +57,25 @@ class Fleet(BaseModel):
 
 
 class Access:
-    def __init__(self, settings, actor):
+    def __init__(self, settings, actor, roles=()):
+        self.roles = roles
         self.fleet = settings.fleet
         self.actor = actor
         self.key = f"{actor.actor_issuer}|{actor.actor_subject}" if actor else None
 
-    def allows(self, code, permission):
+    def permissions(self, code):
         lab = self.fleet.labs.get(code) if self.fleet else None
-        return bool(lab and self.key and permission in lab.grants.get(self.key, ()))
+        if not lab or not self.key:
+            return set()
+        allowed = set(lab.grants.get(self.key, ()))
+        if self.actor.actor_kind == "human":
+            mappings = lab.role_grants.get(self.actor.actor_issuer, {})
+            for role in self.roles:
+                allowed.update(mappings.get(role, ()))
+        return allowed
+
+    def allows(self, code, permission):
+        return permission in self.permissions(code)
 
     def require(self, code, permission):
         if not self.fleet:
@@ -88,5 +101,5 @@ class Access:
 
 
 def policy(client):
-    from zebra_day.client import _write_attribution
-    return Access(client.settings, _write_attribution.get())
+    from zebra_day.client import _authenticated_roles, _write_attribution
+    return Access(client.settings, _write_attribution.get(), _authenticated_roles.get())
