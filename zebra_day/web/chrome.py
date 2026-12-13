@@ -104,6 +104,7 @@ def build_effective_config_rows(settings: ZebraDaySettings) -> list[dict[str, st
         {"label": "Active Config Path", "value": str(settings.config_path)},
         {"label": "Deployment Code", "value": settings.deployment_code},
         {"label": "Deployment Name", "value": deployment_name},
+        {"label": "Production Deployment", "value": str(settings.deployment_is_production).lower()},
         {"label": "Deployment Chrome Color", "value": deployment_color(deployment_name)},
         {
             "label": "UI Environment Chrome",

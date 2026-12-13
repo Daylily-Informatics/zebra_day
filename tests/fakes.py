@@ -62,6 +62,22 @@ class FakeFleetRepository:
         self.printers[(printer.lab, printer.printer_id)] = printer
         return printer
 
+    def reconcile_discovery(self, lab, device):
+        from zebra_day.recovery import discovery_record
+
+        record = discovery_record(lab, self.list_printers(lab), device)
+        stored = self.upsert_printer(record)
+        self.record_observation(dict(device, lab=lab))
+        return stored
+
+    def retain_observation(self, printer, observation, *, capture):
+        manifest = dict(printer.device_manifest or {})
+        manifest.update(hardware=observation["identity"],
+                        loaded_media={**observation["media"], "observed_at": observation["observed_at"]})
+        self.upsert_printer(replace(printer, device_manifest=manifest, model=observation["identity"]["model"]))
+        self.record_observation(observation)
+        return observation
+
     def list_templates(self) -> list[dict[str, Any]]:
         return [self.templates[name] for name in sorted(self.templates)]
 

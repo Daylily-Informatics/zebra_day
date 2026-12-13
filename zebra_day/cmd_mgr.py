@@ -18,6 +18,37 @@ def clear_printer_cache(ip: str | None = None) -> None:
         del _printer_status_cache[ip]
 
 
+# Zebra ZPL ~HS string and field positions (zero-based).
+_HOST_STATUS_FIELDS = {
+    "paper_out": (0, 1),
+    "paused": (0, 2),
+    "buffer_full": (0, 5),
+    "head_up": (1, 2),
+    "ribbon_out": (1, 3),
+}
+
+
+def _read_host_status(sock: socket.socket, limit: int, timeout: float) -> bytes:
+    """Read the three ETX-terminated strings, retaining any partial report."""
+    data = bytearray()
+    deadline = time.monotonic() + timeout
+    while len(data) < limit and data.count(b"\x03") < 3:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        sock.settimeout(remaining)
+        try:
+            chunk = sock.recv(limit - len(data))
+        except OSError:
+            if not data:
+                raise
+            break
+        if not chunk:
+            break
+        data.extend(chunk)
+    return bytes(data)
+
+
 class ZebraPrinter:
     """Interface for querying and sending commands to a Zebra printer via TCP."""
 
@@ -35,7 +66,10 @@ class ZebraPrinter:
                 s.settimeout(timeout)
                 s.connect((self.ip_address, self.port))
                 s.sendall(command.encode())
-                response = s.recv(self.buffer_size)
+                if command == "~HS":
+                    response = _read_host_status(s, self.buffer_size, timeout)
+                else:
+                    response = s.recv(self.buffer_size)
             return response.decode(errors="ignore")
         except (TimeoutError, ConnectionRefusedError, OSError):
             return None
@@ -58,46 +92,18 @@ class ZebraPrinter:
     # -------------------------------------------------------------------------
 
     def get_host_identification(self, timeout: float = DEFAULT_TIMEOUT) -> dict | None:
-        """Query printer with ~HI command.
+        """Return model, firmware, native dots/mm and converted dots/inch."""
+        from zebra_day.hardware import host_identity
 
-        Returns dict with: model, firmware, dpi, memory, options
-        Returns None if printer unreachable or timeout.
-        """
-        response = self.send_command("~HI", timeout=timeout)
-        if not response:
-            return None
-
-        # Response format: "ZD420-203dpi ZPL,V84.20.21Z,8,8192KB,..."
-        # Strip any leading/trailing whitespace and STX/ETX chars
-        response = response.strip().strip("\x02\x03")
-        parts = [p.strip() for p in response.split(",")]
-        if len(parts) >= 4:
-            return {
-                "model": parts[0],
-                "firmware": parts[1],
-                "dpi": parts[2],
-                "memory": parts[3],
-                "options": parts[4] if len(parts) > 4 else "",
-            }
-        return None
+        reply = self.send_command("~HI", timeout=timeout)
+        return host_identity(reply) if reply else None
 
     def get_serial_number(self, timeout: float = DEFAULT_TIMEOUT) -> str | None:
-        """Query printer serial number with ~HQSN command."""
-        response = self.send_command("~HQSN", timeout=timeout)
-        if not response:
-            return None
+        """Return the hardware serial from a native ~HQSN response."""
+        from zebra_day.hardware import hardware_serial
 
-        # Response format varies, often: "SERIAL NUMBER\r\nXXXXXXXX\r\n"
-        response = response.strip().strip("\x02\x03")
-        lines = [ln.strip() for ln in response.replace("\r", "\n").split("\n") if ln.strip()]
-        for line in lines:
-            # Skip header lines
-            if "SERIAL" in line.upper():
-                continue
-            # Return first non-header line
-            if line:
-                return line
-        return response if response else None
+        reply = self.send_command("~HQSN", timeout=timeout)
+        return hardware_serial(reply) if reply else None
 
     def get_error_status(self, timeout: float = DEFAULT_TIMEOUT) -> dict | None:
         """Query error/warning status with ~HQES command.
@@ -178,37 +184,19 @@ class ZebraPrinter:
         if not response:
             return None
 
-        response = response.strip().strip("\x02\x03")
-        # Response format (3 lines):
-        # Line 1: aaaa,b,c,dddd,eee,f,g,h,iii,j,k,l
-        # Line 2: mmm,n,o,p,q,r,s,t,uuuu,v
-        # Line 3: www,x
-        # See ZPL manual for full field definitions
+        rows = []
+        for line in response.replace("\x03", "\n").splitlines():
+            line = line.strip().removeprefix("\x02")
+            if line:
+                rows.append(line.split(","))
 
-        result = {
-            "raw": response,
-            "paused": False,
-            "paper_out": False,
-            "ribbon_out": False,
-            "head_up": False,
-            "buffer_full": False,
-        }
-
-        lines = [ln.strip() for ln in response.replace("\r", "\n").split("\n") if ln.strip()]
-        if lines:
-            # Parse first line: aaa,b,c,dddd,eee,f,g,h,iii,j,k,l
-            # Where: b=paper_out(1), c=pause(2), f=paper_out(5), g=head_up(6), h=ribbon_out(7)
-            parts = lines[0].split(",")
-            if len(parts) >= 8:
-                try:
-                    result["paused"] = parts[2].strip() == "1"  # Index 2 is pause flag
-                    result["paper_out"] = parts[5].strip() == "1"
-                    result["head_up"] = parts[6].strip() == "1"
-                    result["ribbon_out"] = parts[7].strip() == "1"
-                except (ValueError, IndexError):
-                    pass
-
-        return result
+        flags: dict[str, bool | None] = dict.fromkeys(_HOST_STATUS_FIELDS)
+        for name, (row, column) in _HOST_STATUS_FIELDS.items():
+            if row < len(rows) and column < len(rows[row]):
+                value = rows[row][column].strip()
+                if value in {"0", "1"}:
+                    flags[name] = value == "1"
+        return {"raw": response.strip().strip("\x02\x03"), **flags}
 
     def get_full_status(self, timeout: float = DEFAULT_TIMEOUT) -> dict:
         """Query all status information and return a combined dict.
@@ -224,15 +212,13 @@ class ZebraPrinter:
             "firmware": None,
             "model": None,
             "dpi": None,
+            "dots_per_mm": None,
             "error_status": None,
             "odometer": None,
             "host_status": None,
             "errors": [],
             "warnings": [],
-            "paused": False,
-            "paper_out": False,
-            "ribbon_out": False,
-            "head_up": False,
+            **dict.fromkeys(_HOST_STATUS_FIELDS),
             "label_count": None,
             "timestamp": time.time(),
         }
@@ -245,6 +231,7 @@ class ZebraPrinter:
             status["model"] = host_id.get("model")
             status["firmware"] = host_id.get("firmware")
             status["dpi"] = host_id.get("dpi")
+            status["dots_per_mm"] = host_id.get("dots_per_mm")
 
             # Query serial number
             serial = self.get_serial_number(timeout=timeout)
@@ -268,10 +255,7 @@ class ZebraPrinter:
             host_status = self.get_host_status(timeout=timeout)
             if host_status:
                 status["host_status"] = host_status
-                status["paused"] = host_status.get("paused", False)
-                status["paper_out"] = host_status.get("paper_out", False)
-                status["ribbon_out"] = host_status.get("ribbon_out", False)
-                status["head_up"] = host_status.get("head_up", False)
+                status.update({name: host_status.get(name) for name in _HOST_STATUS_FIELDS})
 
         return status
 

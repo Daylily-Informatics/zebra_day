@@ -1,5 +1,7 @@
 # zebra_day Dayhoff-Managed TapDB Startup Validation Plan
 
+> Historical reference. See the [current Zebra Day guides](../README.md) for operating instructions.
+
 ## Summary
 Run the real `zebra_day` acceptance lane in two environments, `local` then `staging`, but first fix the one bootstrap flaw that would otherwise make the rollout fail: zebra_day’s deployment-scoped TapDB configs cannot be created by blindly copying `config/tapdb-config-zebra-day.yaml`, because TapDB requires `meta.database_name` to match the active namespace (`zebra-day-local`, `zebra-day-staging`).
 

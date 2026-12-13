@@ -340,6 +340,30 @@ SERVER_INSTANCE_ID = secrets.token_urlsafe(16)
 _PUBLIC_BASE_URL_ENV = "ZEBRA_DAY_PUBLIC_BASE_URL"
 
 
+def recovery_card_origin() -> str:
+    """Cards are opened on another device and need the configured service origin."""
+    configured = _clean(os.environ.get(_PUBLIC_BASE_URL_ENV))
+    message = f"Set {_PUBLIC_BASE_URL_ENV} to the Zebra Day HTTP or HTTPS origin before exporting recovery cards."
+    try:
+        parts = urlsplit(configured)
+        port = parts.port
+    except ValueError as exc:
+        raise ValueError(message) from exc
+    if (
+        parts.scheme not in {"https", "http"}
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+        or port == 0
+        or parts.path not in {"", "/"}
+        or parts.query
+        or parts.fragment
+        or any(char.isspace() for char in configured)
+    ):
+        raise ValueError(message)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
 def get_server_instance_id() -> str:
     """Return the process-scoped server instance identifier."""
     return SERVER_INSTANCE_ID
@@ -349,7 +373,7 @@ def _session_secret(settings: ZebraDaySettings) -> str:
     return os.environ.get("ZEBRA_DAY_SESSION_SECRET") or settings.session_secret_key
 
 
-def _runtime_public_base_url(settings: ZebraDaySettings) -> str:
+def runtime_public_base_url(settings: ZebraDaySettings) -> str:
     configured = _clean(os.environ.get(_PUBLIC_BASE_URL_ENV))
     if configured:
         return configured
@@ -404,7 +428,7 @@ def _require_external_broker_runtime_settings(settings: ZebraDaySettings) -> Non
 
 def build_web_session_config(settings: ZebraDaySettings) -> CognitoWebSessionConfig:
     """Build the shared browser-session config for the current runtime."""
-    public_base_url = _runtime_public_base_url(settings)
+    public_base_url = runtime_public_base_url(settings)
     callback_url = (
         _clean(settings.external_broker_callback_url)
         or f"{public_base_url}{EXTERNAL_BROKER_CALLBACK_PATH}"
@@ -462,7 +486,7 @@ def start_external_broker_login(
     request.session[EXTERNAL_BROKER_NEXT_KEY] = target
     callback_url = (
         _clean(settings.external_broker_callback_url)
-        or f"{_runtime_public_base_url(settings)}{EXTERNAL_BROKER_CALLBACK_PATH}"
+        or f"{runtime_public_base_url(settings)}{EXTERNAL_BROKER_CALLBACK_PATH}"
     )
     return RedirectResponse(
         url=f"{settings.external_broker_login_url.rstrip('/')}?"

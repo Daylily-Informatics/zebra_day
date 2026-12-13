@@ -1,5 +1,7 @@
 # zebra_day TapDB Hard Migration Plan Replacement
 
+> Historical reference. See the [current Zebra Day guides](../README.md) for operating instructions.
+
 ## Summary
 
 This refactor remains a breaking TapDB-only cut for shared fleet state: no local-file, DynamoDB, S3-backup, or in-memory datastore paths remain in supported runtime code. The main change from the prior hard-cut plan is that auth keeps an explicit global `--no-auth` runtime override, and the Python library split becomes dual-mode by responsibility:

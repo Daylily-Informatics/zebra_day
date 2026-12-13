@@ -25,7 +25,6 @@ DEFAULT_MERIDIAN_DOMAIN_CODE = "Z"
 DEFAULT_TAPDB_LOCAL_DB_PORT = 5544
 DEFAULT_TAPDB_LOCAL_UI_PORT = 8118
 DEFAULT_DEPLOYMENT_BANNER_COLOR = "#AFEEEE"
-PRODUCTION_DEPLOYMENT_NAMES = {"prod", "production"}
 DEFAULT_COGNITO_GROUP_ROLE_MAP = {
     "admin": "ADMIN",
     "platform-admin": "ADMIN",
@@ -87,18 +86,21 @@ def _resolve_deployment_chrome(
     *,
     name: str | None,
     color: str | None,
+    is_production: object,
     deployment_code: str | None = None,
 ) -> dict[str, object]:
     resolved_name = str(name or "").strip() or str(deployment_code or "").strip()
     if not resolved_name:
         raise ValueError("deployment.name is required")
+    if not isinstance(is_production, bool):
+        raise ValueError("deployment.is_production must be an explicit YAML boolean")
     resolved_color = str(color or "").strip()
     if not resolved_color:
         resolved_color = _stable_deployment_color_hex(resolved_name)
     return {
         "name": resolved_name,
         "color": resolved_color,
-        "is_production": resolved_name.lower() in PRODUCTION_DEPLOYMENT_NAMES,
+        "is_production": is_production,
     }
 
 
@@ -191,6 +193,10 @@ def validate_settings_yaml(content: str) -> list[str]:
         value = config.get(section)
         if not isinstance(value, dict):
             errors.append(f"Missing or invalid required section: '{section}'")
+
+    deployment = config.get("deployment")
+    if not isinstance(deployment, dict) or not isinstance(deployment.get("is_production"), bool):
+        errors.append("deployment.is_production must be an explicit YAML boolean")
 
     auth = config.get("authentication") or {}
     if isinstance(auth, dict):
@@ -358,13 +364,11 @@ class ZebraDaySettings:
         ui = merged.get("ui") or {}
         auth_cognito = auth.get("cognito") or {}
         auth_external_broker = auth.get("external_broker") or {}
+        deployment_config = merged["deployment"]
         deployment_chrome = _resolve_deployment_chrome(
-            name=(merged.get("deployment") or {}).get("name")
-            if isinstance(merged.get("deployment"), dict)
-            else "",
-            color=(merged.get("deployment") or {}).get("color")
-            if isinstance(merged.get("deployment"), dict)
-            else "",
+            name=deployment_config.get("name"),
+            color=deployment_config.get("color"),
+            is_production=deployment_config.get("is_production"),
             deployment_code=deployment_code,
         )
 

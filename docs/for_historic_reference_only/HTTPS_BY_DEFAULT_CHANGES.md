@@ -1,5 +1,7 @@
 # HTTPS by Default Implementation
 
+> Historical reference. See the [current Zebra Day guides](../README.md) for operating instructions.
+
 ## Summary
 
 Updated the `zday gui start` command to enforce HTTPS by default with automatic certificate generation using mkcert.

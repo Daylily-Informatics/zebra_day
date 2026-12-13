@@ -1,7 +1,8 @@
 # Include documentation
 include README.md
 include LICENSE
-include MODERNIZE.md
+include docs/README.md
+recursive-include zebra_day/docs *.md *.pdf
 
 # Include package data
 recursive-include zebra_day/bin *

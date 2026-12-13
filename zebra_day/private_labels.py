@@ -38,8 +38,8 @@ def _wrap(text, font, width):
         pending = pending[end:].lstrip()
 
 
-def square_image(label: SquareLabel, dpi: int) -> Image.Image:
-    across, high = 2 * dpi, dpi if label.size == "2x1" else 2 * dpi
+def square_image(label: SquareLabel, dpi: float) -> Image.Image:
+    across, high = round(2 * dpi), round(dpi if label.size == "2x1" else 2 * dpi)
     margin = round(dpi * (0.06 if label.size == "2x1" else 0.10))
     width = across - 2 * margin
     image = Image.new("1", (across, high), 1)
@@ -87,9 +87,12 @@ def download(image: Image.Image, fmt: Literal["png", "pdf"], dpi: int) -> bytes:
     return out.getvalue()
 
 
-def raster_zpl(image: Image.Image) -> str:
+def raster_zpl(image: Image.Image, *, tracking: str | None = None) -> str:
     # Each set bit in ^GFA means ink. Pillow stores black as zero.
     dots = ImageOps.invert(image.convert("L")).convert("1").tobytes()
     stride = (image.width + 7) // 8
-    return (f"^XA^PW{image.width}^LL{image.height}^LH0,0^FO0,0"
+    # Indexed media uses the printer's registered top of form and calibrated dimensions.
+    indexed = tracking in {"GAP/NOTCH", "WEB", "MARK", "BLACK MARK"}
+    geometry = "" if indexed else f"^PW{image.width}^LL{image.height}"
+    return (f"^XA{geometry}^LH0,0^FO0,0"
             f"^GFA,{len(dots)},{len(dots)},{stride},{dots.hex().upper()}^FS^XZ")

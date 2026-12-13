@@ -1,5 +1,7 @@
 # Zebra Day Access Logging And AI-Agent Read Access Gap
 
+> Historical reference. See the [current Zebra Day guides](../README.md) for operating instructions.
+
 Created: 2026-06-04T11:07:00Z
 
 ## Status

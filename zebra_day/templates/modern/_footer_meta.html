@@ -3,7 +3,7 @@
     <span class="footer-sep">•</span>
     <span>IP: {{ local_ip | default('unknown') }}</span>
     <span class="footer-sep">•</span>
-    <span>branch {{ git_metadata.branch | default('unknown') }}</span>
+    <span>ref {{ git_metadata.branch | default('unknown') }}</span>
     <span class="footer-sep">•</span>
     <span>tag {{ git_metadata.tag | default('unreleased') }}</span>
     <span class="footer-sep">•</span>
