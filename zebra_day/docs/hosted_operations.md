@@ -36,6 +36,22 @@ Allocate a stable address for each printer and provide a private route from the 
 
 A December 2026 hosted installation retained seven registered printers across a service release. Each later returned a device status reply. Separately, an operator collected name labels from all seven. These observations establish inventory persistence, reachability and physical output at the times each was observed.
 
+## Edit a printer's identity
+
+Open **Printers**, choose the lab and select **Printer identity**. An operator can use **Read metadata** to identify the chassis by serial and see its current settings. **Empty** means the printer returned an empty string. **Unavailable** means it did not provide a usable value. An unavailable field stays locked.
+
+| Printer setting | Purpose | How to change it |
+| --- | --- | --- |
+| `device.location` | Site and lab | Choose **Use** with the home lab code or enter the location. Up to 128 printable ASCII characters are allowed. Quotes, backslashes, carets and tildes are excluded. |
+| `device.user_p1` | Aquarium printer ID | Enter the numeric `printer_id` used for printing, up to 20 digits. The instrument and label template have separate IDs. |
+| `device.user_p2` | Zebra Day printer EUID | Select **Assign** when P2 is empty. Zebra Day takes the complete EUID from TapDB. Resolve a conflicting P2 before editing. |
+
+Select **Apply changes to printer** and review the proposed changes. Only active printers can receive edits. The write checks the physical serial and the previous values. If they changed, read the printer again. Changing location does not move a printer between labs. This action does not change network, label or calibration settings, print anything, or update Aquarium.
+
+The operator API accepts `POST` at `/api/v1/labs/{lab}/printers/{printer_euid}/device-metadata/read` and `/api/v1/labs/{lab}/printers/{printer_euid}/device-metadata`. For edits send a UUID `request_id`, an `expected` object with the observed string for each selected key and only the changes required. Use `location`, `aquarium_id` and `assign_euid: true` with `expected.zebra_euid` empty. The server rejects a caller-supplied EUID. Reusing the same request ID and intent returns the original operation.
+
+TapDB links each write receipt to the printer. A `sent` receipt distinguishes the [JSON setter's returned values](https://docs.zebra.com/us/en/printers/software/zpl-pg/r-sgd-sgd-printer-commands/c-sgd-json-javascript-object-notation-/c-sgd-configuring-json-usage-communications/c-sgd-setvar-using-json.html) from a line-mode SGD transmission without a device acknowledgment. A `not_sent` receipt means dispatch did not start. For `dispatch_unknown`, resolve the current values before trying a new request. Some fields may have changed.
+
 ## Choose the observation that answers the question
 
 | Question | Source | What it establishes |

@@ -174,7 +174,7 @@ class RecoveryRepository:
     def _control_value(row):
         return {**row.json_addl["properties"], "operation_euid": row.euid}
 
-    def claim_control(self, printer, request_id, action, snapshot):
+    def claim_control(self, printer, request_id, action, snapshot, *, metadata=None):
         from daylily_tapdb.factory.instance import IdentityClaimOutcome, IdentityScope
         from zebra_day.client import OBSERVATION_TEMPLATE_CODE, _utcnow
 
@@ -182,6 +182,12 @@ class RecoveryRepository:
             parent = self._chassis_row(session, printer.lab, printer.euid, lock=True)
             source = self._saved_row(session, parent, snapshot) if snapshot else None
             intent = {"lab": printer.lab, "registered_serial": printer.serial, "action": action}
+            if metadata is not None:
+                if (parent.json_addl.get("serial") != printer.serial or
+                        parent.json_addl.get("ip_address") != printer.ip_address or
+                        parent.json_addl.get("status") != "active"):
+                    raise hardware.ChassisConflict("Registration changed before the metadata edit")
+                intent["metadata"] = metadata
             tenant = self._connection.tenant_id
             claim = self._instance_factory.claim_instance_by_identity(
                 session, template_code=OBSERVATION_TEMPLATE_CODE, name=request_id,
@@ -224,6 +230,22 @@ class RecoveryRepository:
 
 
 class PrinterRecovery:
+    def read_device_metadata(self, lab, euid):
+        from zebra_day.device_metadata import read
+
+        return read(self._registered_device(lab, euid))
+
+    def set_device_metadata(self, lab, euid, request_id, expected, location, aquarium_id, assign_euid):
+        from zebra_day.client import require_write_attribution
+        from zebra_day.device_metadata import apply
+
+        require_write_attribution()
+        printer = self._registered_device(lab, euid)
+        if printer.status != "active":
+            raise hardware.ChassisConflict("Activate this printer before changing its settings")
+        return apply(self.repository, printer, str(UUID(str(request_id))), expected,
+                     location, aquarium_id, assign_euid)
+
     def _registered_device(self, lab, euid):
         printer = self.get_printer(euid, lab=lab)
         if printer is None:

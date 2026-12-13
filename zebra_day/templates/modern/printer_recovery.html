@@ -12,6 +12,46 @@
   <table class="table"><tbody id="media"></tbody></table>
   <p class="text-muted">Calibration can measure length along the feed path on gap or marked labels. A head-close action of FEED advances to the next label. The printer does not count the labels left on the spool.</p>
 </section>
+<section class="card mb-lg" id="device-identity" aria-labelledby="identity-title">
+  <div class="card-header">
+    <h2 class="card-title" id="identity-title">Printer identity</h2>
+    <button class="btn btn-outline" id="read-identity" type="button">Read metadata</button>
+  </div>
+  <p>Home site and lab <strong>{{ printer.lab }}</strong> · Registered serial <code>{{ printer.serial }}</code></p>
+  <p class="text-muted">Read the physical printer before editing. Saving here changes only its selected fields.
+     Lab membership and the TapDB record stay the same.</p>
+  <form id="identity-form">
+    <div class="table-container">
+      <table class="table">
+        <thead><tr><th>Field</th><th>On printer at last read</th><th>Proposed value</th></tr></thead>
+        <tbody>
+          <tr>
+            <th scope="row"><label for="identity-location">Site and lab</label><br><small>device.location</small></th>
+            <td id="current-location">Unread</td>
+            <td><input type="text" id="identity-location" class="form-control" maxlength="128" disabled>
+              <button id="use-home" class="btn btn-outline btn-sm mt-sm" type="button" disabled>Use {{ printer.lab }}</button></td>
+          </tr>
+          <tr>
+            <th scope="row"><label for="identity-aquarium_id">Aquarium printer ID</label><br><small>P1 · device.user_p1</small></th>
+            <td id="current-aquarium_id">Unread</td>
+            <td><input id="identity-aquarium_id" type="text" inputmode="numeric" maxlength="20"
+                       class="form-control" placeholder="Numeric printer ID" disabled></td>
+          </tr>
+          <tr>
+            <th scope="row">Zebra Day EUID<br><small>P2 · device.user_p2</small></th>
+            <td id="current-zebra_euid">Unread</td>
+            <td><label><input id="assign-euid" type="checkbox" disabled> Assign <code>{{ printer.euid }}</code></label></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="mt-md">
+      <button type="submit" class="btn btn-primary" id="save-identity" disabled>Apply changes to printer</button>
+      <span id="identity-time" class="text-muted"></span>
+    </div>
+  </form>
+  <p id="identity-receipt" role="status" aria-live="polite">Unread fields cannot be changed.</p>
+</section>
 <section class="card mb-lg">
   <div class="card-header"><h2 class="card-title">Saved configurations</h2><button class="btn btn-outline" id="capture">Save current configuration</button></div>
   <label for="configurations" class="form-label">Configuration for this serial</label>
@@ -81,6 +121,95 @@ async function api(path, options = {}) {
   return value;
 }
 const post = {method: 'POST'};
+const identityFields = {location: 'Site and lab', aquarium_id: 'Aquarium ID (P1)', zebra_euid: 'Zebra Day EUID (P2)'};
+const identityMsg = byId('identity-receipt');
+const assignEuid = byId('assign-euid');
+const editLocation = byId('identity-location');
+const editAquarium = byId('identity-aquarium_id');
+const applyIdentity = byId('save-identity');
+const readIdentity = byId('read-identity');
+const activePrinter = {{ (printer.status == "active") | tojson }};
+let observed = null;
+function lockIdentity() {
+  observed = null;
+  applyIdentity.disabled = editLocation.disabled = editAquarium.disabled = true;
+  assignEuid.disabled = byId('use-home').disabled = true;
+  assignEuid.checked = false;
+}
+function selectedSettings() {
+  const changes = {};
+  if (!observed) return changes;
+  if (!editLocation.disabled && editLocation.value !== observed.location) changes.location = editLocation.value;
+  if (!editAquarium.disabled && editAquarium.value !== observed.aquarium_id) changes.aquarium_id = editAquarium.value;
+  if (assignEuid.checked && !assignEuid.disabled) changes.zebra_euid = printer;
+  return changes;
+}
+function enableApply() {
+  applyIdentity.disabled = !Object.keys(selectedSettings()).length;
+}
+readIdentity.addEventListener('click', async () => {
+  lockIdentity();
+  readIdentity.disabled = true;
+  identityMsg.textContent = 'Reading the registered serial and printer fields…';
+  try {
+    const result = await api('/device-metadata/read', post);
+    const fields = result.fields;
+    for (const key of Object.keys(identityFields)) {
+      const v = fields[key];
+      byId('current-' + key).textContent = v === null ? 'Unavailable' : (v === '' ? 'Empty' : v);
+    }
+    byId('identity-time').textContent = 'Read ' + new Date(result.observed_at).toLocaleString();
+    editLocation.value = fields.location ?? '';
+    editAquarium.value = fields.aquarium_id ?? '';
+    if (!activePrinter) {
+      identityMsg.textContent = 'Activate this printer before editing.';
+      return;
+    }
+    if (fields.zebra_euid && fields.zebra_euid !== printer) {
+      identityMsg.textContent = 'P2 identifies a different printer. Resolve the registration conflict first.';
+      return;
+    }
+    observed = fields;
+    editLocation.disabled = byId('use-home').disabled = fields.location === null;
+    editAquarium.disabled = fields.aquarium_id === null;
+    assignEuid.disabled = fields.zebra_euid !== '';
+    identityMsg.textContent = 'Serial matched. Edit the fields to change. Unavailable fields are locked.';
+  } catch (e) {
+    identityMsg.textContent = 'Unable to read metadata. ' + e.message;
+  } finally {
+    readIdentity.disabled = false;
+  }
+});
+byId('identity-form').addEventListener('input', enableApply);
+byId('use-home').addEventListener('click', () => { editLocation.value = lab; enableApply(); });
+byId('identity-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const changes = selectedSettings();
+  if (!Object.keys(changes).length) return;
+  if (('location' in changes && !changes.location.trim()) ||
+      ('aquarium_id' in changes && !/^[1-9][0-9]{0,19}$/.test(changes.aquarium_id))) {
+    identityMsg.textContent = 'Use a nonempty location and a positive numeric Aquarium printer ID.';
+    return;
+  }
+  const edits = Object.keys(changes).map(k => identityFields[k] + '   ' +
+    (observed[k] || 'Empty') + ' → ' + changes[k]);
+  if (!window.confirm('Change settings on ' + printer + '?\n\n' + edits.join('\n'))) return;
+  const expected = Object.fromEntries(Object.keys(changes).map(k => [k, observed[k]]));
+  const payload = {expected, location: changes.location, aquarium_id: changes.aquarium_id,
+                   assign_euid: 'zebra_euid' in changes, request_id: crypto.randomUUID()};
+  lockIdentity();
+  readIdentity.disabled = true;
+  identityMsg.textContent = 'Applying metadata…';
+  try {
+    const v = await api('/device-metadata', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                            body: JSON.stringify(payload)});
+    identityMsg.textContent = [v.status, v.detail, v.operation_euid].join(' · ');
+  } catch (e) {
+    identityMsg.textContent = 'No operation receipt. ' + e.message + ' Read the printer before retrying.';
+  } finally {
+    readIdentity.disabled = false;
+  }
+});
 async function observe() {
   const value = await api('/media', post);
   showMedia(value.media, value.identity, value.observed_at);

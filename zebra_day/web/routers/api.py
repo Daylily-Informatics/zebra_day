@@ -353,6 +353,28 @@ def _device_result(operation, *args, **kwargs):
         raise HTTPException(422, str(exc)) from exc
 
 
+class DeviceMetadataEdit(BaseModel):
+    model_config = {"extra": "forbid", "str_strip_whitespace": False}
+
+    request_id: UUID
+    expected: dict[Literal["location", "aquarium_id", "zebra_euid"], str]
+    location: str | None = None
+    aquarium_id: str | None = None
+    assign_euid: bool = Field(False, strict=True)
+
+
+@router.post("/labs/{lab}/printers/{printer_euid}/device-metadata/read")
+def read_device_metadata(request: Request, lab: str, printer_euid: str):
+    return _device_result(_management(request).read_device_metadata, lab, printer_euid)
+
+
+@router.post("/labs/{lab}/printers/{printer_euid}/device-metadata")
+def write_device_metadata(request: Request, lab: str, printer_euid: str, body: DeviceMetadataEdit):
+    return _device_result(_management(request).set_device_metadata, lab, printer_euid,
+                          body.request_id, body.expected, body.location, body.aquarium_id,
+                          body.assign_euid)
+
+
 @router.post("/labs/{lab}/printers/{printer_euid}/media")
 def observe_media(request: Request, lab: str, printer_euid: str):
     return _device_result(_management(request).observe_printer, lab, printer_euid)
