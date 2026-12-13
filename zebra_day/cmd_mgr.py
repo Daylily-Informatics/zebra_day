@@ -285,7 +285,10 @@ def get_cached_status(
     printer = ZebraPrinter(ip)
     status = printer.get_full_status(timeout=timeout)
 
-    # Cache result
-    _printer_status_cache[ip] = (status, now)
+    # A failed read is an attempt, never an observation for the next caller.
+    if status.get("online"):
+        _printer_status_cache[ip] = (status, now)
+    else:
+        _printer_status_cache.pop(ip, None)
 
     return status

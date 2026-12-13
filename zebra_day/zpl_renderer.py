@@ -72,6 +72,7 @@ class RenderState:
     barcode: BarcodeSpec = field(default_factory=BarcodeSpec)
     current_barcode_type: str | None = None
     barcode_height: int = 40
+    qr_magnification: int = 0
 
 
 def _get_font(height: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -191,6 +192,7 @@ def render_zpl_to_png(
     output_path: str | Path,
     width: int = DEFAULT_LABEL_WIDTH_DOTS,
     height: int = DEFAULT_LABEL_HEIGHT_DOTS,
+    warnings: list[str] | None = None,
 ) -> str:
     """
     Render ZPL string to PNG image.
@@ -236,6 +238,28 @@ def render_zpl_to_png(
             state.x, state.y = _parse_position(cmd[2:])
             continue
 
+        if cmd.startswith("GB"):
+            values = cmd[2:].split(",")
+            if len(values) >= 3 and all(x.isdecimal() for x in values[:3]):
+                w, h, thickness = map(int, values[:3])
+                draw.rectangle((state.x, state.y, state.x + w, state.y + h),
+                               outline="black", width=thickness)
+            elif warnings is not None:
+                warnings.append("Unsupported box parameters")
+            continue
+        if cmd.startswith("GFA,"):
+            parts = cmd.split(",", 4)
+            if len(parts) == 5 and parts[3].isdecimal() and re.fullmatch(r"[0-9a-fA-F]+", parts[4]):
+                stride = int(parts[3])
+                data = bytes.fromhex(parts[4])
+                if stride and data and len(data) % stride == 0:
+                    bitmap = Image.frombytes("1", (stride*8, len(data)//stride), data)
+                    img.paste("black", (state.x, state.y, state.x+bitmap.width, state.y+bitmap.height), bitmap)
+                    continue
+            if warnings is not None:
+                warnings.append("Compressed graphic omitted")
+            continue
+
         # Font commands
         if cmd.startswith("A0N") or cmd.startswith("ADN"):
             state.font = _parse_font_command(cmd)
@@ -250,6 +274,9 @@ def render_zpl_to_png(
         for bc_cmd, bc_type in BARCODE_TYPES.items():
             if cmd.startswith(bc_cmd):
                 state.current_barcode_type = bc_type
+                if bc_type == "QRCODE":
+                    tail = cmd.split(",")
+                    state.qr_magnification = int(tail[2]) if len(tail) > 2 and tail[2].isdigit() else 0
                 state.barcode_height = _parse_barcode_command(cmd)
                 break
         else:
@@ -262,6 +289,8 @@ def render_zpl_to_png(
 
                 # If there's a pending barcode type, render barcode
                 if state.current_barcode_type:
+                    if state.current_barcode_type == "QRCODE":
+                        data = re.sub(r"^[LMQH]A,", "", data)
                     bc_img = _render_barcode(
                         state.current_barcode_type,
                         data,
@@ -269,9 +298,20 @@ def render_zpl_to_png(
                         module_width=state.barcode.module_width,
                     )
                     if bc_img:
+                        if state.current_barcode_type == "QRCODE" and state.qr_magnification:
+                            factor = state.qr_magnification / (2*state.barcode.module_width)
+                            side = max(1, round(bc_img.width*factor))
+                            bc_img = bc_img.resize((side, side), Image.Resampling.NEAREST)
+                        elif state.current_barcode_type in ("CODE128", "CODE39"):
+                            bc_img = bc_img.resize((max(1,bc_img.width//2), state.barcode_height),
+                                                   Image.Resampling.NEAREST)
+                        if warnings is not None and (state.x+bc_img.width > width or state.y+bc_img.height > height):
+                            warnings.append("A barcode may extend past the artwork")
                         img.paste(
                             bc_img, (state.x, state.y), bc_img if bc_img.mode == "RGBA" else None
                         )
+                    elif warnings is not None:
+                        warnings.append("Barcode unavailable in this render")
                     state.current_barcode_type = None
                 else:
                     # Render text

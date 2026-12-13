@@ -1,5 +1,7 @@
 # Running Zebra Day
 
+For 11.0.0, [configure the fleet registry, lab access, simulation and observability](fleet_setup.md) before changing the deployed application. Treat live and simulation credentials as separate deployment inputs.
+
 A hosted print has three dependencies. The caller reaches Zebra Day over HTTPS, Zebra Day reads and writes its fleet and jobs in TapDB, and the process sending ZPL has a network route to the printer. Each dependency answers a different operational question.
 
 ```mermaid
@@ -38,33 +40,51 @@ Allocate a stable address for each printer and provide a private route from the 
 
 A December 2026 hosted installation retained seven registered printers across a service release. Each later returned a device status reply. Separately, an operator collected name labels from all seven. These observations establish inventory persistence, reachability and physical output at the times each was observed.
 
+## Edit a printer's identity
+
+Open **Printers**, choose the lab and select **Details → Identity & recovery**. A home lab manager can use **Read metadata** to identify the chassis by serial and see its current settings. **Empty** means the printer returned an empty string. **Unavailable** means it did not provide a usable value. An unavailable field stays locked.
+
+| Printer setting | Purpose | How to change it |
+| --- | --- | --- |
+| `device.location` | Site and lab | Choose **Use** with the home lab code or enter the location. Up to 128 printable ASCII characters are allowed. Quotes, backslashes, carets and tildes are excluded. |
+| `device.user_p1` | Aquarium printer ID | Enter the numeric `printer_id` used for printing, up to 20 digits. The instrument and label template have separate IDs. |
+| `device.user_p2` | Zebra Day printer EUID | Select **Assign** when P2 is empty. Zebra Day takes the complete EUID from TapDB. Resolve a conflicting P2 before editing. |
+
+Select **Apply changes to printer** and review the proposed changes. Only active printers can receive edits. The write checks the physical serial and the previous values. If they changed, read the printer again. Changing location does not move a printer between labs. This action does not change network, label or calibration settings, print anything, or update Aquarium.
+
+The operator API accepts `POST` at `/api/v1/labs/{lab}/printers/{printer_euid}/device-metadata/read` and `/api/v1/labs/{lab}/printers/{printer_euid}/device-metadata`. For edits send a UUID `request_id`, an `expected` object with the observed string for each selected key and only the changes required. Use `location`, `aquarium_id` and `assign_euid: true` with `expected.zebra_euid` empty. The server rejects a caller-supplied EUID. Reusing the same request ID and intent returns the original operation.
+
+TapDB links each write receipt to the printer. A `sent` receipt distinguishes the [JSON setter's returned values](https://docs.zebra.com/us/en/printers/software/zpl-pg/r-sgd-sgd-printer-commands/c-sgd-json-javascript-object-notation-/c-sgd-configuring-json-usage-communications/c-sgd-setvar-using-json.html) from a line-mode SGD transmission without a device acknowledgment. A `not_sent` receipt means dispatch did not start. For `dispatch_unknown`, resolve the current values before trying a new request. Some fields may have changed.
+
 ## Choose the observation that answers the question
 
 | Question | Source | What it establishes |
 | --- | --- | --- |
 | Is the application ready to serve? | `/healthz`, then `/readyz` when readiness is the question | Liveness and initialization of the service's TapDB client |
 | Which printers are registered in this lab? | **Printers** or `GET /api/v1/labs/{lab}/printers` | Stored EUIDs, names, addresses and record status |
-| Can this runtime reach the hardware now? | `zday --json printer list --lab "$LAB_CODE" --live` from the configured, printer-routed runtime | Device identification and status queries from that machine |
+| Can this runtime reach the hardware now? | `zday --attribution "$ACTOR_FILE" --json printer list --lab "$LAB_CODE" --live` from the configured, printer-routed runtime | Device identification and status queries from that machine |
 | Was a specific hosted job sent? | The response to `POST /api/v1/print`, or the retained job by its request UUID | The recorded outcome of the socket write for that request |
 
-The live CLI probes from the machine where it runs. A laptop can have a different path to the printers from the hosted service. The installed package's [hardware guide](hardware_config_guide.md) explains the five fault flags and what an unknown value means.
+A CLI live refresh uses the same site allowance as the web app and stores its reading in the selected registry. The CLI connects from the machine where it runs. A laptop can have a different path to the printers from the hosted service. The installed package's [hardware guide](hardware_config_guide.md) explains the five fault flags and what an unknown value means.
 
 ## Local service and CLI
 
 From a source checkout with Conda installed, choose a deployment name and activate it. Activation sets up the deployment-scoped Conda environment. For a new local deployment, `zday config init` creates the service configuration. An operator must supply its corresponding TapDB configuration, credentials, registries and provisioned namespace before fleet operations can run. A managed deployment receives these from its deployment owner.
 
 ```bash
-source ./activate "$DEPLOYMENT_CODE"
-zday config status
-zday --json printer list --lab "$LAB_CODE"
-zday --json template list
+source "$ZEBRA_SOURCE/activate" "$DEPLOYMENT_CODE"
+export ZEBRA_DAY_CONFIG_PATH="$SERVICE_YAML"
+zday config path
+zday --attribution "$ACTOR_FILE" config status
+zday --attribution "$ACTOR_FILE" --json printer list --lab "$LAB_CODE"
+zday --attribution "$ACTOR_FILE" --json template library --lab "$LAB_CODE"
 zday gui start --foreground --cert "$TLS_CERT" --key "$TLS_KEY"
 ```
 
-In this example, `DEPLOYMENT_CODE` selects the configured deployment, `LAB_CODE` is an existing lab, and `TLS_CERT` and `TLS_KEY` are paths to the local certificate pair. The global `--json` option precedes the command group. Local `zday gui start` requests HTTPS by default and needs resolvable certificates. For deliberately local HTTP, use `zday gui start --foreground --no-ssl`. The managed container entry point has its own TLS arrangement described above.
+Set `ZEBRA_SOURCE`, `SERVICE_YAML` and `ACTOR_FILE` to the absolute paths of the checkout, service configuration and CLI attribution file. In this example, `DEPLOYMENT_CODE` selects the configured deployment, `LAB_CODE` is an existing lab, and `TLS_CERT` and `TLS_KEY` are paths to the local certificate pair. The global `--json` option precedes the command group. Local `zday gui start` requests HTTPS by default and requires an explicit certificate and key pair. For deliberately local HTTP, use `zday gui start --foreground --no-ssl`. The managed container entry point has its own TLS arrangement described above.
 
 ## When something looks wrong
 
-- **The lab is empty.** Check that the caller selected the intended deployment and lab. Discovery needs the printer network's IPv4 prefix as seen from the scanning process. Use the [registration workflow](zebra_day_ui_guide.md#register-a-lab-and-its-printers) for a new installation.
+- **The lab is empty.** Check that the caller selected the intended deployment and lab. Discovery needs an approved address list, management rights and a working network path from the scanning process.
 - **The fleet is saved but a device is unreachable.** The registration survives a network interruption. Inspect the service host's route, outbound TCP 9100 policy, the printer address and the device's own display. A fresh container on a replacement host can have valid configuration and still need private routing.
 - **The job says dispatch requires reconciliation.** Retain the original request UUID. Some bytes or copies may already have been sent. Read the [job outcome rules](programatic_guide.md#print-receipts-and-retries) before deciding whether another physical copy is wanted.

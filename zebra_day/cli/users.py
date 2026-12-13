@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import boto3
 import typer
 from cli_core_yo import ccyo_out
 from cli_core_yo.runtime import get_context
 
-from zebra_day.cli._registry_v2 import REQUIRED_JSON, REQUIRED_MUTATING, register_group_commands
+from zebra_day.cli._commands import REQUIRED_JSON, REQUIRED_MUTATING, register_group_commands
 from zebra_day.settings import ZebraDaySettings
 from zebra_day.web.auth import load_daycog_contract
 
@@ -23,10 +23,9 @@ users_app = typer.Typer(help="Manage zebra_day Cognito group membership")
 def _cognito_client():
     contract = load_daycog_contract()
     profile = contract.get("aws_profile", "").strip()
-    session_kwargs: dict[str, Any] = {"region_name": contract.get("region", "")}
-    if profile and profile != "default":
-        session_kwargs["profile_name"] = profile
-    session = boto3.Session(**session_kwargs)
+    if not profile or profile == "default":
+        raise ValueError("Set an explicit named AWS_PROFILE in the selected daycog file")
+    session = boto3.Session(profile_name=profile, region_name=contract["region"])
     return session.client("cognito-idp"), contract
 
 

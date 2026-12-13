@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import typer
 from cli_core_yo import ccyo_out
 
-from zebra_day.cli._registry_v2 import REQUIRED, register_group_commands
+from zebra_day.cli._commands import REQUIRED, register_group_commands
 from zebra_day.settings import ZebraDaySettings
 
 if TYPE_CHECKING:

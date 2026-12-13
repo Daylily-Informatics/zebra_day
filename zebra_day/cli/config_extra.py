@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-import socket
 from typing import TYPE_CHECKING, Any, cast
 
 import typer
 from cli_core_yo import ccyo_out
 from cli_core_yo.runtime import get_context
 
-from zebra_day.cli._registry_v2 import EXEMPT, EXEMPT_JSON, EXEMPT_MUTATING_JSON
+from zebra_day.cli._commands import EXEMPT, EXEMPT_JSON, EXEMPT_MUTATING_JSON
 from zebra_day.client import ZebraDayClient, cli_attribution_scope
-from zebra_day.settings import ZebraDaySettings, build_default_config_template
+from zebra_day.settings import ZebraDaySettings
 from zebra_day.web.app import create_app
 
 if TYPE_CHECKING:
@@ -55,12 +54,17 @@ def _status() -> None:
     error_text = ""
     try:
         client = ZebraDayClient(settings)
-        status_data["fleet"] = {
-            "labs": client.list_labs(),
-            "printer_count": len(client.list_printers()),
-            "template_count": len(client.list_templates()),
-            "label_profile_count": len(client.list_label_profiles()),
-        }
+        from zebra_day.label_library import library
+        with cli_attribution_scope():
+            labs = client.list_labs()
+            old = any(settings.fleet.labs[lab].library == "existing" for lab in labs)
+            status_data["fleet"] = {
+                "labs": labs,
+                "printer_count": len(client.list_printers()),
+                "template_count": len({r["id"] for code in labs for r in library(client, code)}) +
+                                  (len(client.list_templates()) if old else 0),
+                "label_profile_count": len(client.list_label_profiles()) if old else 0,
+            }
     except Exception as exc:
         error_text = str(exc)
         status_data["fleet"] = {
@@ -101,34 +105,26 @@ def _status() -> None:
     ccyo_out.detail(f"Label profiles: {status_data['fleet']['label_profile_count']}")
 
 
-def _derive_ip_stub() -> str:
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-        probe.connect(("8.8.8.8", 80))
-        local_ip = probe.getsockname()[0]
-    return ".".join(local_ip.split(".")[:-1])
-
-
 def _bootstrap(
     ip_stub: str | None = typer.Option(
         None,
         "--ip-stub",
         help="IP stub to scan after config creation, e.g. 192.168.1",
     ),
-    lab: str = typer.Option("default", "--lab", help="Lab name for discovered printers"),
+    lab: str | None = typer.Option(None, "--lab", help="Explicit lab for discovery"),
     skip_scan: bool = typer.Option(False, "--skip-scan", help="Do not scan for printers"),
 ) -> None:
-    """Create a deployment config and optionally scan for printers."""
+    """Use a configured deployment. Create the initial file with config init."""
     settings = ZebraDaySettings.from_context()
-    config_created = False
-    if not settings.config_path.exists():
-        settings.config_path.parent.mkdir(parents=True, exist_ok=True)
-        settings.config_path.write_bytes(build_default_config_template(settings.deployment_code))
-        config_created = True
+    if not skip_scan and not lab:
+        raise typer.BadParameter("Specify --lab for discovery or --skip-scan for setup only")
+    if skip_scan and ip_stub:
+        raise typer.BadParameter("--ip-stub and --skip-scan conflict")
 
     result: dict[str, Any] = {
         "deployment_code": settings.deployment_code,
         "config_path": str(settings.config_path),
-        "config_created": config_created,
+        "config_created": False,
         "tapdb_config_path": str(settings.tapdb_config_path),
         "tapdb_config_exists": settings.tapdb_config_path.exists(),
         "lab": lab,
@@ -147,28 +143,26 @@ def _bootstrap(
             ccyo_out.detail(f"Deployment config: {settings.config_path}")
         raise typer.Exit(1)
 
-    client = ZebraDayClient(settings)
-    if not skip_scan:
-        resolved_ip_stub = ip_stub or _derive_ip_stub()
+    if not skip_scan and lab:
+        client = ZebraDayClient(settings)
         with cli_attribution_scope():
-            printers = client.discover_printers(ip_stub=resolved_ip_stub, lab=lab)
-        result["discovered_printers"] = []
-        for printer in printers:
-            payload = printer.to_payload()
-            payload["printer_euid"] = payload.pop("euid", "")
-            payload.pop("printer_id", None)
-            result["discovered_printers"].append(payload)
-        result["ip_stub"] = resolved_ip_stub
+            if ip_stub:
+                printers = client.discover_printers(ip_stub=ip_stub, lab=lab)
+                result["discovered_printers"] = [p.euid for p in printers]
+                result["ip_stub"] = ip_stub
+            else:
+                from zebra_day.discovery import scan_lab
+
+                report = scan_lab(client, lab)
+                result["scan"] = report
+                result["discovered_printers"] = [r["euid"] for r in report["results"] if r.get("euid")]
 
     if get_context().json_mode:
         ccyo_out.emit_json(result)
         return
 
     ccyo_out.heading("zebra_day Bootstrap")
-    if config_created:
-        ccyo_out.success(f"Created config: {settings.config_path}")
-    else:
-        ccyo_out.detail(f"Using config: {settings.config_path}")
+    ccyo_out.detail(f"Using config: {settings.config_path}")
     ccyo_out.success(f"TapDB config found: {settings.tapdb_config_path}")
     if skip_scan:
         ccyo_out.detail("Skipped printer scan")
@@ -228,7 +222,7 @@ def register(registry: CommandRegistry, spec: CliSpec) -> None:
         "config",
         "bootstrap",
         _bootstrap,
-        help_text="Create deployment config and optionally scan for printers",
+        help_text="Use an initialized configuration and optionally discover printers",
         policy=EXEMPT_MUTATING_JSON,
     )
     registry.add_command(

@@ -3,35 +3,31 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 APP_NAME = "zebra_day"
 
 
 def sanitize_deployment_code(value: str | None) -> str:
-    """Normalize deployment names into safe path components."""
-    raw = str(value or "").strip()
-    if not raw:
-        raise RuntimeError("Zebra Day deployment code is required")
-    sanitized = "".join(ch if ch.isalnum() or ch in {"-", "_", "."} else "-" for ch in raw).strip(
-        "-"
-    )
-    if not sanitized:
-        raise RuntimeError(f"Invalid Zebra Day deployment code: {value!r}")
-    return sanitized
+    """Reject a malformed selector instead of turning it into a different name."""
+    if not value or not re.fullmatch(r"[A-Za-z0-9-]{2,24}", value):
+        raise RuntimeError("Set ZEBRA_DAY_DEPLOYMENT_CODE to a deployment name (2–24 letters, digits or hyphens)")
+    return value
 
 
-def get_deployment_code() -> str:
-    """Resolve the active deployment code from supported env vars."""
-    explicit_deployment = os.environ.get("ZEBRA_DAY_DEPLOYMENT_CODE", "").strip()
-    if explicit_deployment:
-        return sanitize_deployment_code(explicit_deployment)
-    conda_env = os.environ.get("CONDA_DEFAULT_ENV", "").strip()
-    if conda_env.startswith("ZEBRA_DAY-"):
-        return sanitize_deployment_code(conda_env.removeprefix("ZEBRA_DAY-"))
-    return sanitize_deployment_code(
-        os.environ.get("DEPLOYMENT_CODE") or os.environ.get("LSMC_DEPLOYMENT_CODE")
+def get_deployment_code(deployment: str | None = None) -> str:
+    """A shared shell variable or Conda environment cannot select a deployment."""
+    name = sanitize_deployment_code(
+        deployment if deployment is not None else os.environ.get("ZEBRA_DAY_DEPLOYMENT_CODE")
     )
+    for key in ("ZEBRA_DAY_DEPLOYMENT_CODE", "DEPLOYMENT_CODE", "LSMC_DEPLOYMENT_CODE"):
+        if key in os.environ and os.environ[key] != name:
+            raise RuntimeError(f"{key} conflicts with deployment {name}. Select one deployment.")
+    conda = os.environ.get("CONDA_DEFAULT_ENV", "")
+    if conda.startswith("ZEBRA_DAY-") and conda != f"ZEBRA_DAY-{name}":
+        raise RuntimeError(f"Active environment {conda} conflicts with deployment {name}")
+    return name
 
 
 def get_app_dir_name() -> str:
@@ -63,8 +59,21 @@ def get_config_dir() -> Path:
 
 
 def get_config_file_path() -> Path:
-    """Return the deployment-scoped zebra_day runtime config file."""
-    return get_config_dir() / get_config_filename()
+    """Use the CLI invocation's selected path, or the service's explicit environment."""
+    from cli_core_yo.errors import ContextNotInitializedError
+    from cli_core_yo.runtime import get_context
+
+    try:
+        selected = get_context().settings.config
+    except ContextNotInitializedError:
+        raw = os.environ.get("ZEBRA_DAY_CONFIG_PATH", "")
+    else:
+        if selected is None:
+            raise RuntimeError("Select a Zebra Day configuration with --config")
+        raw = selected.original
+    if not raw or not Path(raw).is_absolute():
+        raise RuntimeError("Provide an absolute path in --config or ZEBRA_DAY_CONFIG_PATH")
+    return Path(raw).resolve()
 
 
 def get_data_dir() -> Path:

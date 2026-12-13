@@ -22,12 +22,15 @@ def _set_xdg(monkeypatch, tmp_path, deployment="local") -> None:
     monkeypatch.setenv("ZEBRA_DAY_DEPLOYMENT_CODE", deployment)
     monkeypatch.setenv("CONDA_DEFAULT_ENV", f"ZEBRA_DAY-{deployment}")
     monkeypatch.setenv("CONDA_PREFIX", str(tmp_path / "conda" / deployment))
-    monkeypatch.delenv("ZEBRA_DAY_CONFIG_PATH", raising=False)
     config_path = tmp_path / "config" / "zebra_day" / f"zebra-day-config-{deployment}.yaml"
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    config_path.write_text(
-        build_default_config_template(deployment).decode("utf-8"),
-        encoding="utf-8",
+    monkeypatch.setenv("ZEBRA_DAY_CONFIG_PATH", str(config_path))
+    _write_config_with_tapdb_paths(
+        deployment=deployment,
+        config_path=config_path,
+        tapdb_config_path=tmp_path / "tapdb.yaml",
+        domain_registry_path=tmp_path / "domain.json",
+        prefix_registry_path=tmp_path / "ownership.json",
     )
 
 
@@ -115,7 +118,7 @@ def test_tapdb_passthrough_uses_runtime_namespace(monkeypatch, tmp_path):
         stdout = "ok\n"
         stderr = ""
 
-    def fake_run(cmd, env, capture_output, text):
+    def fake_run(cmd, env):
         assert all(isinstance(part, str) for part in cmd)
         recorded["cmd"] = cmd
         recorded["env"] = env
@@ -130,6 +133,10 @@ def test_tapdb_passthrough_uses_runtime_namespace(monkeypatch, tmp_path):
         "tapdb",
         "--config",
         str(tapdb_config_path),
+        "--client-id",
+        "zebra-day",
+        "--database-name",
+        "zebra-day-dev1",
         "db",
         "status",
     ]
@@ -163,7 +170,7 @@ def test_bootstrap_local_initializes_namespace_config_before_bootstrap(monkeypat
         stdout = "ok\n"
         stderr = ""
 
-    def fake_run(cmd, env, capture_output, text):
+    def fake_run(cmd, env):
         assert all(isinstance(part, str) for part in cmd)
         commands.append(cmd)
         return _Completed()
@@ -242,6 +249,10 @@ def test_bootstrap_local_initializes_namespace_config_before_bootstrap(monkeypat
             "tapdb",
             "--config",
             str(tapdb_config_path),
+            "--client-id",
+            "zebra-day",
+            "--database-name",
+            "zebra-day-dev1",
             "bootstrap",
             "local",
             "--no-gui",

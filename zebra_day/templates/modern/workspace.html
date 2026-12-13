@@ -1,0 +1,34 @@
+{% extends "modern/base.html" %}
+{% set titles = {'dashboard':'Overview','printers':'Fleet','discovery':'Discovery','templates':'Labels','print':'Print','jobs':'Jobs'} %}
+{% block title %}{{ titles[active_page] }} · Zebra Day{% endblock %}
+{% block content %}
+<div id="studio" class="zd" data-screen="{{ active_page }}" data-lab="{{ home_lab }}">
+  <div class="zd-scope" id="zd-scope" hidden>
+    <label>Organization <select id="org"></select></label>
+    <label>Site <select id="site"></select></label>
+    <label>Lab <select id="lab"></select></label>
+    <span class="zd-spacer"></span><span id="mode"></span>
+  </div>
+  <div id="zd-error" role="alert" hidden></div>
+  <div id="zd-status" role="status" aria-live="polite"></div>
+  <div id="page" aria-busy="true"><p>Loading {{ titles[active_page] | lower }}…</p></div>
+  <dialog id="zd-dialog"><form method="dialog" id="dialog-form"></form></dialog>
+  <template id="empty-art">
+    <svg viewBox="0 0 132 96" width="120" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5">
+      <rect x="44" y="8" width="44" height="48" rx="3"/><rect x="24" y="27" width="84" height="45" rx="10" fill="var(--sheet)"/>
+      <path d="M34 54h64"/><rect x="44" y="54" width="44" height="32" rx="3" fill="var(--sheet)"/>
+      <path d="M53 63v13m5-13v13m8-13v13m3-13v13m9-13v13" stroke-width="3"/>
+      <circle cx="94" cy="39" r="2" fill="currentColor"/>
+    </svg>
+  </template>
+</div>
+{% endblock %}
+{% block extra_scripts %}
+<script type="importmap">
+{"imports":{
+  "/static/js/workbench.js":"/static/js/workbench.js?v={{ cache_bust }}",
+  "/static/js/discovery.js":"/static/js/discovery.js?v={{ cache_bust }}",
+  "/static/js/designer.js":"/static/js/designer.js?v={{ cache_bust }}"
+}}
+</script>
+<script type="module" src="/static/js/workspace.js?v={{ cache_bust }}"></script>{% endblock %}

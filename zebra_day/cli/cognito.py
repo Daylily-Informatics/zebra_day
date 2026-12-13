@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
-from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any, cast
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import typer
 from cli_core_yo import ccyo_out
 from cli_core_yo.runtime import get_context
 
-from zebra_day.cli._registry_v2 import REQUIRED_JSON, REQUIRED_MUTATING, register_group_commands
+from zebra_day.cli._commands import FORWARD, REQUIRED_JSON, register_group_commands
 from zebra_day.settings import ZebraDaySettings
-from zebra_day.web.auth import load_daycog_contract
+from zebra_day.web.auth import load_daycog_contract, runtime_public_base_url
 
 if TYPE_CHECKING:
     from cli_core_yo.registry import CommandRegistry
@@ -22,32 +23,12 @@ cognito_app = typer.Typer(help="daycog-backed Cognito contract commands")
 _PASSTHROUGH_ARGS = typer.Argument(None, metavar="ARGS...")
 
 
-class _ArgsNamespace:
-    args: Sequence[str] | None
-
-
 def _runtime_callback_url(settings: ZebraDaySettings) -> str:
-    return f"https://localhost:{settings.port}{settings.callback_path}"
+    return f"{runtime_public_base_url(settings)}{settings.callback_path}"
 
 
 def _runtime_logout_url(settings: ZebraDaySettings) -> str:
-    return f"https://localhost:{settings.port}/"
-
-
-def _run_daycog(args: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["daycog", *args],
-        capture_output=True,
-        text=True,
-    )
-
-
-def _passthrough_args(args: Sequence[str] | _ArgsNamespace | None) -> list[str]:
-    if args is None:
-        return []
-    if isinstance(args, (list, tuple)):
-        return list(args)
-    return list(cast(_ArgsNamespace, args).args or [])
+    return f"{runtime_public_base_url(settings)}/login"
 
 
 def _status_payload(settings: ZebraDaySettings) -> dict[str, Any]:
@@ -149,17 +130,19 @@ def daycog_passthrough(
     args: list[str] = _PASSTHROUGH_ARGS,
 ) -> None:
     """Pass through to `daycog ...`."""
-    resolved_args = _passthrough_args(args)
-    if not resolved_args:
-        ccyo_out.error("Missing daycog arguments")
-        raise typer.Exit(1)
-    result = _run_daycog(resolved_args)
-    if result.stdout:
-        ccyo_out.print_text(result.stdout.rstrip())
-    if result.returncode != 0:
-        if result.stderr:
-            ccyo_out.error(result.stderr.strip())
-        raise typer.Exit(result.returncode)
+    if not args:
+        raise typer.BadParameter("Missing daycog arguments")
+    # Inherit the original terminal or pipe. Do not buffer, reformat or suppress warnings.
+    if args[0] == "--config" or args[0].startswith("--config="):
+        forwarded = args
+    else:
+        config = Path(os.environ.get("ZEBRA_DAY_DAYCOG_CONFIG_PATH", ""))
+        if not config.is_absolute():
+            raise typer.BadParameter("Supply --config to daycog or set ZEBRA_DAY_DAYCOG_CONFIG_PATH")
+        forwarded = ["--config", str(config), *args]
+    status = subprocess.run(["daycog", *forwarded]).returncode
+    if status:
+        raise typer.Exit(status)
 
 
 def register(registry: CommandRegistry, spec: CliSpec) -> None:
@@ -173,6 +156,6 @@ def register(registry: CommandRegistry, spec: CliSpec) -> None:
             ("bind", bind, REQUIRED_JSON),
             ("import", import_context, REQUIRED_JSON),
             ("validate", validate, REQUIRED_JSON),
-            ("daycog", daycog_passthrough, REQUIRED_MUTATING),
+            ("daycog", daycog_passthrough, FORWARD),
         ],
     )

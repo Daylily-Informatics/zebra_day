@@ -30,11 +30,15 @@ def discovery_record(lab, rows, device):
         if not serial:
             return existing
         return replace(existing, ip_address=address, model=device.get("model") or existing.model,
+                       device_manifest={**(existing.device_manifest or {}), "identity_review": "",
+                                        "hardware": device.get("identity") or
+                                        (existing.device_manifest or {}).get("hardware", {})},
                        serial=serial, discovery_source=source)
     return PrinterRecord(printer_id=("serial-" + serial if serial else address), lab=lab,
                          ip_address=address, printer_name=device.get("printer_name") or address,
                          model=device.get("model", ""), serial=serial, notes=source,
-                         status="draft", discovery_source=source)
+                         status="draft", discovery_source=source,
+                         device_manifest={"hardware": device.get("identity", {})})
 
 
 class RecoveryRepository:
@@ -57,13 +61,21 @@ class RecoveryRepository:
                                       _stable_name, _timestamp_slug, _utcnow)
 
         with self._session(commit=True) as session:
-            # A scan may be creating the first row. Lock the lab across scan workers.
-            session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:name, 0))"),
-                            {"name": "zebra-day/discovery/" + lab})
+            # Lock all home labs in stable order before matching a moving chassis.
+            for other in sorted(set(device["scope"])):
+                session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:name, 0))"),
+                                {"name": "zebra-day/discovery/" + other})
+                if other != lab:
+                    for row in self._chassis_query(session, other):
+                        if (row.json_addl.get("serial") or "").casefold() == device["serial"].casefold():
+                            raise hardware.ChassisConflict("Already assigned to another lab")
             rows = self._chassis_query(session, lab).with_for_update().all()
             known = [PrinterRecord.from_payload({**r.json_addl, "printer_euid": r.euid,
                                                  "record_revision": r.record_revision}) for r in rows]
             record = discovery_record(lab, known, device)
+            marker = device.get("zebra_euid")
+            if marker and marker != record.euid:
+                raise hardware.ChassisConflict("P2 conflicts with the registered serial")
             if not any(record is previous for previous in known):
                 data = self._upsert_in_session(
                     session, template_code=PRINTER_TEMPLATE_CODE, subtype="printer",
@@ -72,6 +84,8 @@ class RecoveryRepository:
                 )
                 record = PrinterRecord.from_payload({**data, "printer_euid": data["euid"]})
             parent = self._chassis_row(session, lab, record.euid)
+            from zebra_day.fleet_store import Store
+            Store(self, session).bind_home(parent, lab)
             child = self._instance_factory.create_instance(
                 session, OBSERVATION_TEMPLATE_CODE, lab + "/discovery/" + _timestamp_slug(),
                 properties={"kind": "discovery", "ip_address": device["ip_address"],
@@ -172,7 +186,7 @@ class RecoveryRepository:
     def _control_value(row):
         return {**row.json_addl["properties"], "operation_euid": row.euid}
 
-    def claim_control(self, printer, request_id, action, snapshot):
+    def claim_control(self, printer, request_id, action, snapshot, *, metadata=None):
         from daylily_tapdb.factory.instance import IdentityClaimOutcome, IdentityScope
         from zebra_day.client import OBSERVATION_TEMPLATE_CODE, _utcnow
 
@@ -180,6 +194,12 @@ class RecoveryRepository:
             parent = self._chassis_row(session, printer.lab, printer.euid, lock=True)
             source = self._saved_row(session, parent, snapshot) if snapshot else None
             intent = {"lab": printer.lab, "registered_serial": printer.serial, "action": action}
+            if metadata is not None:
+                if (parent.json_addl.get("serial") != printer.serial or
+                        parent.json_addl.get("ip_address") != printer.ip_address or
+                        parent.json_addl.get("status") != "active"):
+                    raise hardware.ChassisConflict("Registration changed before the metadata edit")
+                intent["metadata"] = metadata
             tenant = self._connection.tenant_id
             claim = self._instance_factory.claim_instance_by_identity(
                 session, template_code=OBSERVATION_TEMPLATE_CODE, name=request_id,
@@ -222,23 +242,54 @@ class RecoveryRepository:
 
 
 class PrinterRecovery:
+    def read_device_metadata(self, lab, euid):
+        from zebra_day.device_metadata import read
+
+        return read(self._registered_device(lab, euid))
+
+    def set_device_metadata(self, lab, euid, request_id, expected, location, aquarium_id, assign_euid):
+        from zebra_day.client import require_write_attribution
+        from zebra_day.device_metadata import apply
+
+        require_write_attribution()
+        printer = self._registered_device(lab, euid)
+        if printer.identity_review:
+            raise hardware.ChassisConflict("Resolve the printer identity in Discovery first")
+        if printer.status != "active":
+            raise hardware.ChassisConflict("Activate this printer before changing its settings")
+        return apply(self.repository, printer, str(UUID(str(request_id))), expected,
+                     location, aquarium_id, assign_euid)
+
     def _registered_device(self, lab, euid):
+        from zebra_day.fleet_access import policy
+        policy(self).require(lab, "manage")
         printer = self.get_printer(euid, lab=lab)
-        if printer is None:
+        if printer is None or printer.lab != lab:
             raise KeyError(f"Unknown printer {lab}/{euid}")
         if not printer.serial or not printer.ip_address or printer.print_method != "socket":
             raise hardware.ChassisConflict("A registered TCP printer with a physical serial is required")
         return printer
 
-    def observe_printer(self, lab, euid, *, capture=False):
+    def observe_printer(self, lab, euid, *, capture=False, for_print=False):
         from zebra_day.client import require_write_attribution
         from zebra_day.cmd_mgr import ZebraPrinter
 
         require_write_attribution()
-        device = self._registered_device(lab, euid)
+        from zebra_day.monitoring import save_reading
+        from zebra_day.fleet_access import policy
+        if for_print:
+            policy(self).require(lab, "print")
+            device = self.get_printer(euid, lab=lab)
+            if not device or device.identity_review or device.status != "active" or capture:
+                raise hardware.ChassisConflict("Printer unavailable")
+        else:
+            device = self._registered_device(lab, euid)
         report = hardware.observed(device.ip_address, device.serial, ZebraPrinter.DEFAULT_TIMEOUT,
-                                   network=capture)
-        return self.repository.retain_observation(device, report, capture=capture)
+                                   network=capture, expected_marker=device.euid if for_print else None)
+        save_reading(self, device, report)
+        if capture:
+            return self.repository.retain_observation(device, report, capture=True)
+        return {**report, "printer_euid": device.euid, "lab": lab}
 
     def observe_for_print(self, lab, euid):
         # A printer without a registered physical identity has no serial-bound observation yet.
@@ -247,12 +298,16 @@ class PrinterRecovery:
             raise KeyError(f"Unknown printer {lab}/{euid}")
         if not printer.serial or printer.print_method != "socket":
             return
-        # A serial-bound job must stop on either a read or a persistence failure.
-        self.observe_printer(lab, euid)
+        return self.observe_printer(lab, euid, for_print=True)
 
     def compare_configuration(self, lab, euid, snapshot):
+        self._registered_device(lab, euid)
         saved = self.repository.configuration(lab, euid, snapshot)
         live = self.observe_printer(lab, euid)
+        return self.compare_readings(saved, live, snapshot)
+
+    @staticmethod
+    def compare_readings(saved, live, snapshot):
         if any(saved["identity"][key] != live["identity"][key] for key in ("model", "serial", "dots_per_mm")):
             raise hardware.ChassisConflict("Saved configuration belongs to a different chassis or printhead")
         before, now = saved["report_fields"], live["report_fields"]
@@ -265,16 +320,21 @@ class PrinterRecovery:
 
     def operate_printer(self, lab, euid, action, request_id, snapshot=None):
         from zebra_day.client import require_write_attribution
-        from zebra_day.cmd_mgr import ZebraPrinter
 
         require_write_attribution()
         request_id = str(UUID(str(request_id)))
         if action not in {"restore", "calibrate"} or (action == "restore") != bool(snapshot):
             raise ValueError("Restore requires a saved configuration. Calibration takes no configuration.")
         printer = self._registered_device(lab, euid)
+        return self._apply_settings(printer, request_id, action, snapshot)
+
+    def _apply_settings(self, printer, request_id, action, snapshot):
+        from zebra_day.cmd_mgr import ZebraPrinter
+        if printer.identity_review:
+            raise hardware.ChassisConflict("Resolve the printer identity in Discovery first")
         if printer.status != "active":
             raise hardware.ChassisConflict("Activate this printer before changing its settings")
-        saved = self.repository.configuration(lab, euid, snapshot) if snapshot else None
+        saved = self.repository.configuration(printer.lab, printer.euid, snapshot) if snapshot else None
         command = "~JC"
         if saved:
             settings = hardware.restore_settings(saved["report_fields"], saved["identity"]["model"])
@@ -288,6 +348,8 @@ class PrinterRecovery:
         try:
             with hardware.connection(printer.ip_address, ZebraPrinter.DEFAULT_TIMEOUT) as channel:
                 identity = hardware.identify(channel, printer.serial)
+                from zebra_day.device_metadata import require_matching_marker
+                require_matching_marker(channel, printer.euid)
                 if saved and any(saved["identity"][key] != identity[key]
                                  for key in ("model", "serial", "dots_per_mm")):
                     raise hardware.ChassisConflict("Chassis or printhead differs from the saved configuration")

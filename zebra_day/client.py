@@ -19,6 +19,8 @@ import yaml
 from cli_core_yo.runtime import get_context
 
 from zebra_day import paths as xdg
+from zebra_day.fleet_access import policy
+from zebra_day.fleet_store import store
 from zebra_day.logging_config import get_logger
 from zebra_day.recovery import RecoveryRepository, PrinterRecovery
 from zebra_day.printer_protocol import (
@@ -33,16 +35,21 @@ _log = get_logger(__name__)
 _write_attribution: ContextVar[Any | None] = ContextVar("zebra_write_attribution", default=None)
 
 
+_authenticated_roles: ContextVar[tuple[str, ...]] = ContextVar("zebra_roles", default=())
+
+
 @contextmanager
-def attribution_scope(actor):
+def attribution_scope(actor, *, roles=()):
     """Bind one verified HTTP or CLI initiator to this execution context."""
     security = _tapdb_import("daylily_tapdb.security_context")
     if not isinstance(actor, security.Attribution) or actor.service_identity != "zebra-day":
         raise ValueError("Zebra Day requires an explicit attribution envelope")
     token = _write_attribution.set(actor)
+    role_token = _authenticated_roles.set(tuple(roles) if actor.actor_kind == "human" else ())
     try:
         yield actor
     finally:
+        _authenticated_roles.reset(role_token)
         _write_attribution.reset(token)
 
 
@@ -96,10 +103,9 @@ def _timestamp_slug() -> str:
 
 def _declared_dependency_version(dependency_name: str) -> str:
     for dependency in requires("zebra-day") or []:
-        if dependency.startswith(f"{dependency_name}=="):
-            return str(dependency.split("==", 1)[1])
-        if dependency.startswith(f"{dependency_name} @ ") and "@" in dependency:
-            return str(dependency.rsplit("@", 1)[1].strip())
+        name, separator, pin = dependency.partition("==")
+        if separator and name.partition("[")[0] == dependency_name:
+            return pin
     raise RuntimeError(f"Missing pinned dependency: {dependency_name}")
 
 
@@ -153,6 +159,10 @@ class PrinterRecord:
     device_manifest: dict[str, Any] | None = None
     euid: str = ""
     record_revision: int | None = None
+
+    @property
+    def identity_review(self) -> str:
+        return (self.device_manifest or {}).get("identity_review", "")
 
     def to_payload(self) -> dict[str, Any]:
         return {
@@ -221,7 +231,8 @@ class FleetRepository(Protocol):
     def recovery_card_records(self, lab: str, printer_euid: str | None = None) -> list[tuple[PrinterRecord, str | None]]: ...
     def configurations(self, lab: str, printer_euid: str) -> list[dict]: ...
     def configuration(self, lab: str, printer_euid: str, snapshot: str) -> dict: ...
-    def claim_control(self, printer: PrinterRecord, request_id: str, action: str, snapshot: str | None) -> tuple: ...
+    def claim_control(self, printer: PrinterRecord, request_id: str, action: str,
+                      snapshot: str | None, *, metadata: dict | None = None) -> tuple: ...
     def finish_control(self, printer: PrinterRecord, request_id: str, state: str, detail: str) -> dict: ...
     def list_templates(self) -> list[dict[str, Any]]: ...
     def get_template(self, template_name: str) -> dict[str, Any] | None: ...
@@ -277,6 +288,7 @@ class TapDBFleetRepository(RecoveryRepository):
             raise RuntimeError("Zebra Day TapDB target domain does not match service settings")
         if cfg["owner_repo_name"] != self.settings.tapdb_owner_repo_name:
             raise RuntimeError("Zebra Day TapDB target owner does not match service settings")
+        self.database_identity = (cfg["database"], cfg["user"])
         db_hostname = f"{cfg['host']}:{cfg['port']}"
         connection_engine_type = str(cfg["engine_type"])
         region = str(cfg.get("region") or "").strip()
@@ -679,7 +691,16 @@ class TapDBFleetRepository(RecoveryRepository):
                 scope=IdentityScope.TENANT if tenant else IdentityScope.GLOBAL,
                 tenant_id=UUID(str(tenant)) if tenant else None, properties=payload,
             )
-            return claim.outcome == IdentityClaimOutcome.CREATED, self._job_value(claim.instance)
+            created = claim.outcome == IdentityClaimOutcome.CREATED
+            if created:
+                from zebra_day.fleet_store import Store
+                db = Store(self, session)
+                db.link(db.lab(payload["lab"]), claim.instance, "submitted_job")
+                db.link(db.by_id("printer", payload["printer_euid"]), claim.instance, "received_job")
+                if version := payload.get("version"):
+                    db.link(db.by_id("activation", version["activation"]), claim.instance, "printed_using")
+                    db.link(db.by_id("edition", version["version"]), claim.instance, "rendered_job")
+            return created, self._job_value(claim.instance)
 
     def _print_job_row(self, session, request_id):
         model = self._generic_instance
@@ -735,7 +756,8 @@ class ZebraDayClient(PrinterRecovery):
         return cls(settings=ZebraDaySettings.from_context(deployment), repository=repository)
 
     def list_labs(self) -> list[str]:
-        return self.repository.list_labs()
+        allowed = policy(self).visible()
+        return [code for code in self.repository.list_labs() if code in allowed]
 
     def create_lab(
         self, lab: str, *, display_name: str = "", description: str = "",
@@ -748,39 +770,71 @@ class ZebraDayClient(PrinterRecovery):
             "display_name": _clean(display_name) or normalized.replace("-", " ").title(),
             "description": _clean(description),
         }
+        policy(self).require(normalized, "manage")
         return self.repository.upsert_lab(normalized, payload, expected_revision=expected_revision)
 
     def list_printers(self, lab: str | None = None) -> list[PrinterRecord]:
-        return self.repository.list_printers(lab)
+        access = policy(self)
+        if lab is None:
+            allowed = access.visible()
+            return [p for p in self.repository.list_printers() if p.lab in allowed]
+        access.require(lab, "view")
+        with store(self) as db:
+            granted = db.grants(lab, "printer")
+        homes = access.organization(lab)
+        return [p for p in self.repository.list_printers() if p.lab == lab or
+                (p.lab in homes and p.euid in granted and p.status == "active")]
 
     def get_printer(self, printer_euid: str, lab: str | None = None) -> PrinterRecord | None:
         candidate = self.repository.get_printer_by_euid(printer_euid)
         if candidate is None:
             return None
+        access = policy(self)
+        access.require(lab or candidate.lab, "view")
         if lab is not None and candidate.lab != lab:
-            return None
+            if candidate.lab not in access.organization(lab) or candidate.status != "active":
+                return None
+            with store(self) as db:
+                if candidate.euid not in db.grants(lab, "printer"):
+                    return None
         return candidate
 
+    def _existing_write(self):
+        access = policy(self)
+        self._existing_library("design")
+        for code, scope in access.fleet.labs.items():
+            if scope.library == "existing":
+                access.require(code, "activate")
+
+    def _existing_library(self, permission="view"):
+        access = policy(self)
+        if not any(access.fleet.labs[x].library == "existing" for x in access.visible(permission)):
+            raise PermissionError("Select a lab with access to the original template library")
+
     def list_template_records(self) -> list[dict[str, Any]]:
+        self._existing_library()
         return self.repository.list_templates()
 
     def list_templates(self) -> list[str]:
         return sorted(
-            _clean(item.get("template_name")) for item in self.repository.list_templates()
+            _clean(item.get("template_name")) for item in self.list_template_records()
         )
 
     def get_template(self, template_name: str) -> dict[str, Any] | None:
+        self._existing_library()
         return self.repository.get_template(template_name)
 
     def save_template(
         self, template_name: str, zpl_content: str, *, source: str = "user",
         expected_revision: int | None = None,
     ) -> None:
+        self._existing_write()
         self.repository.upsert_template(
             template_name, zpl_content, source=source, expected_revision=expected_revision
         )
 
     def delete_template(self, template_name: str, *, expected_revision: int | None = None) -> None:
+        self._existing_write()
         existing = self.repository.get_template(template_name)
         if existing is None or _clean(existing.get("source")) == "deleted":
             raise KeyError(f"Template not found: {template_name}")
@@ -789,9 +843,11 @@ class ZebraDayClient(PrinterRecovery):
         )
 
     def list_label_profiles(self) -> list[dict[str, Any]]:
+        self._existing_library()
         return self.repository.list_label_profiles()
 
     def get_label_profile(self, profile_name: str) -> dict[str, Any] | None:
+        self._existing_library()
         return self.repository.get_label_profile(profile_name)
 
     def _resolve_template_name(self, profile_or_template: str) -> tuple[str, dict[str, Any] | None]:
@@ -816,6 +872,7 @@ class ZebraDayClient(PrinterRecovery):
             raise ValueError("A template name or raw zpl_content is required")
 
         template_name, _profile = self._resolve_template_name(template_key)
+        self._existing_library()
         template_record = self.repository.get_template(template_name)
         if template_record is None or _clean(template_record.get("source")) == "deleted":
             raise KeyError(f"Template not found: {template_name}")
@@ -836,31 +893,45 @@ class ZebraDayClient(PrinterRecovery):
         copies: int = 1,
         **fields: str,
     ) -> dict[str, Any]:
+        access = policy(self)
+        scope = access.require(lab, "print")
+        if zpl_content:
+            access.require(lab, "raw")
         printer_record = self.get_printer(printer_euid, lab=lab)
         if printer_record is None:
             raise KeyError(f"Printer not found: {lab}/{printer_euid}")
 
+        if printer_record.identity_review or not printer_record.serial:
+            raise ValueError("Resolve the printer identity in Discovery before printing")
+        if printer_record.status != "active" or printer_record.print_method != "socket":
+            raise ValueError("Select an active network printer")
         resolved_style = _clean(label_zpl_style) or _clean(printer_record.default_label_profile)
-        if not resolved_style:
-            profiles = list(printer_record.label_profiles or [])
-            if profiles:
-                resolved_style = _clean(profiles[0])
         if not resolved_style and not zpl_content:
             raise KeyError(f"No label profile configured for printer: {lab}/{printer_record}")
 
-        zpl_string, template_name = self.build_label(
-            template=resolved_style or None,
-            zpl_content=zpl_content,
-            **fields,
-        )
+        version = None
+        if not zpl_content and scope.library == "versioned":
+            from zebra_day.label_library import resolve
+            from zebra_day.monitoring import latest
+            observation = latest(self, printer_record)
+            density = observation["identity"].get("dots_per_mm")
+            zpl_string, version = resolve(self, lab, resolved_style, density, fields)
+            template_name = version["name"]
+            width = observation["media"].get("configured_print_width_dots")
+            if width and round(version["width"] * density) > width:
+                raise ValueError("Artwork exceeds the reported print width")
+        else:
+            zpl_string, template_name = self.build_label(
+                template=resolved_style or None, zpl_content=zpl_content, **fields)
         return {
+            "version": version,
             "lab": lab,
             "printer_id": printer_record.printer_id,
             "printer_euid": printer_record.euid,
             "printer_ip": printer_record.ip_address,
             "printer": _public_printer_payload(printer_record),
-            "template_name": template_name,
-            "label_style": resolved_style,
+            "template_name": template_name if not zpl_content else "",
+            "label_style": resolved_style if not zpl_content else "",
             "zpl_content": zpl_string,
             "copies": int(copies),
         }
@@ -893,49 +964,30 @@ class ZebraDayClient(PrinterRecovery):
         client_ip: str = "unknown",
         **fields: str,
     ) -> str:
-        require_write_attribution()  # Fail before any physical printer action.
-        resolved = self.resolve_print_request(
-            lab=lab,
-            printer_euid=printer_euid,
-            label_zpl_style=label_zpl_style,
-            zpl_content=zpl_content,
-            copies=copies,
-            **fields,
+        job = self.tracked_print_job(
+            str(uuid4()), lab=lab, printer_euid=printer_euid, label_zpl_style=label_zpl_style,
+            zpl_content=zpl_content, copies=copies, client_ip=client_ip, **fields,
         )
-        self.observe_for_print(lab, printer_euid)
-        try:
-            for _ in range(int(copies)):
-                send_zpl_code(resolved["zpl_content"], resolved["printer_ip"])
-            status = "submitted"
-        except Exception:
-            status = "failed"
-            raise
-        finally:
-            self.repository.create_print_job(
-                {
-                    "printer_euid": resolved["printer_euid"],
-                    "job_id": _timestamp_slug(),
-                    "lab": lab,
-                    "printer_id": resolved.get("printer_id", ""),
-                    "template": resolved.get("template_name") or "",
-                    "copies": copies,
-                    "client_ip": client_ip,
-                    "status": status,
-                    "submitted_at": _utcnow(),
-                }
-            )
-        return str(resolved["zpl_content"])
+        if job["status"] != "submitted":
+            raise RuntimeError(f"Print request {job['job_id']} ended with {job['status']}")
+        return job["rendered_zpl"]
 
     def submit_print_job(self, **kwargs: Any) -> str:
         return self.print_label(**kwargs)
 
     def tracked_print_job(self, request_id, *, lab, printer_euid, label_zpl_style,
-                          zpl_content, copies, client_ip, private_label_key=None, media_observed=False, **fields):
+                          zpl_content, copies, client_ip, private_label_key=None, media_observed=False, preview=None, **fields):
         from daylily_tapdb.revisions import RevisionConflict
 
         require_write_attribution()
+        policy(self).require(lab, "print")
+        if zpl_content:
+            policy(self).require(lab, "raw")
         intent = {"lab": lab, "printer_euid": printer_euid, "label_zpl_style": label_zpl_style,
                   "zpl_content": zpl_content, "copies": copies, "fields": fields}
+        preview_fields = ("printer_euid", "printer_ip", "version", "zpl_content", "copies")
+        if preview is not None:
+            intent["preview"] = {k: preview.get(k) for k in preview_fields}
         if private_label_key:
             intent["private_label_key"] = private_label_key
         retained = self.repository.get_print_job(request_id)
@@ -947,7 +999,14 @@ class ZebraDayClient(PrinterRecovery):
             lab=lab, printer_euid=printer_euid, label_zpl_style=label_zpl_style,
             zpl_content=zpl_content, copies=copies, **fields,
         )
+        if preview is not None:
+            fields_changed = {"printer_euid": "printer", "printer_ip": "address", "version": "version",
+                              "zpl_content": "label content", "copies": "copy count"}
+            changed = [fields_changed[k] for k in preview_fields if preview.get(k) != resolved[k]]
+            if changed:
+                raise RevisionConflict(f"Changed {', '.join(changed)}. Preview the job again.")
         created, job = self.repository.claim_print_job(request_id, {
+            "version": resolved["version"], "submitted_by": policy(self).key,
             "intent": intent, "status": "dispatch_pending", "lab": lab, "printer_euid": printer_euid,
             "printer_id": resolved.get("printer_id", ""), "template": resolved.get("template_name") or "",
             "client_ip": client_ip, "copies": copies, "submitted_at": _utcnow(),
@@ -958,10 +1017,15 @@ class ZebraDayClient(PrinterRecovery):
             return job
         if not media_observed:
             try:
-                self.observe_for_print(lab, printer_euid)
+                observation = self.observe_for_print(lab, printer_euid)
+                if resolved["version"] and (
+                    not observation
+                    or observation["identity"]["dots_per_mm"] != resolved["version"]["density"]
+                ):
+                    raise ValueError("Printhead density changed after preview")
             except Exception:
-                # The socket send has not started. Settle the claim so retries
-                # cannot mistake an observation failure for a pending dispatch.
+                # No socket write has begun. A failed read or observation save must
+                # settle this claim without replaying it, even on a repeat request.
                 _log.exception("Printer observation failed before dispatch for %s/%s", lab, printer_euid)
                 job["status"] = "not_sent"
                 return self.repository.finish_print_job(request_id, job)
@@ -990,19 +1054,36 @@ class ZebraDayClient(PrinterRecovery):
         resolved_scan_wait = (
             float(scan_wait) if scan_wait is not None else self.settings.default_scan_wait_seconds
         )
-        found: list[PrinterRecord] = []
-        for payload in discover_printers(
+        from zebra_day.discovery import register_replies
+        from zebra_day.fleet_access import policy
+        access = policy(self)
+        access.require(lab, "manage")
+        access.check_range(lab, ip_stub, scan_http_port)
+        replies = discover_printers(
             ip_stub=ip_stub,
             scan_wait=resolved_scan_wait,
             scan_http_port=scan_http_port,
             progress_callback=progress_callback,
-        ):
-            stored = self.repository.reconcile_discovery(lab, payload)
-            found.append(stored)
+        )
+        found = []
+        for outcome, stored in register_replies(self, lab, replies, scope=access.organization(lab)):
+            if stored:
+                found.append(stored)
+            elif progress_callback:
+                progress_callback({"kind": "registration", **outcome})
+            elif outcome["outcome"] in {"conflict", "save_failed"}:
+                raise ValueError(outcome["reason"])
+        if progress_callback:
+            progress_callback({"kind": "done", "checked": 254, "total": 254, "registered": len(found)})
         return found
 
     def sync_printer_metadata(self, printer_euid: str, lab: str) -> PrinterRecord:
-        self.observe_printer(lab, printer_euid)
+        from zebra_day.monitoring import refresh
+
+        device = self._registered_device(lab, printer_euid)
+        result = refresh(self, device)
+        if result["state"] != "updated":
+            raise RuntimeError(f"Printer sync {result['state']}. Next eligible {result.get('next', 'unknown')}")
         return self.get_printer(printer_euid, lab=lab)
 
     def update_printer_metadata(
@@ -1021,6 +1102,12 @@ class ZebraDayClient(PrinterRecovery):
             raise KeyError(f"Printer not found: {lab}/{printer_euid}")
         if printer.lab != lab:
             raise KeyError(f"Printer not found: {lab}/{printer_euid}")
+        policy(self).require(lab, "manage")
+        if changes.get("status") == "active" and printer.status != "active" and (
+                printer.identity_review or not printer.serial or printer.discovery_source != "zpl"):
+            raise ValueError("Activate only serial-verified drafts")
+        if "status" in changes and changes["status"] not in {"active", "draft", "inactive"}:
+            raise ValueError("Invalid printer status")
         editable = {"printer_name", "lab_location", "manufacturer", "label_profiles",
                     "default_label_profile", "print_method", "notes", "lsmc_euid", "state", "status"}
         reserved = changes.keys() - editable

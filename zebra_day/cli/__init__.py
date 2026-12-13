@@ -7,7 +7,6 @@ import sys
 
 from cli_core_yo.app import create_app, run
 from cli_core_yo.spec import (
-    BackendDetectSpec,
     BackendValidationSpec,
     CliSpec,
     ConfigSpec,
@@ -16,14 +15,13 @@ from cli_core_yo.spec import (
     ExecutionBackendSpec,
     InvocationContextSpec,
     PluginSpec,
-    PolicySpec,
     PrereqSpec,
     RuntimeSpec,
     XdgSpec,
 )
 
 from zebra_day import paths as xdg
-from zebra_day.cli._registry_v2 import ZEBRA_RUNTIME_TAG
+from zebra_day.cli._commands import ZEBRA_RUNTIME_TAG
 from zebra_day.settings import (
     ZebraDaySettings,
     build_default_config_template,
@@ -31,28 +29,15 @@ from zebra_day.settings import (
 )
 
 
-def _get_version() -> str:
-    try:
-        from importlib.metadata import version
-
-        return version("zebra_day")
-    except Exception:
-        return "dev"
-
-
 def _zday_info_hook() -> list[tuple[str, str]]:
-    rows: list[tuple[str, str]] = [("Logs Dir", str(xdg.get_logs_dir()))]
+    from zebra_day.web.chrome import deployment_details, resolve_git_metadata
+
     settings = ZebraDaySettings.from_context()
-    rows.extend(
-        [
-            ("Deployment", settings.deployment_code),
-            ("Config File", str(settings.config_path)),
-            ("TapDB Config", str(settings.tapdb_config_path)),
-            ("TapDB Namespace", settings.tapdb_database_name),
-            ("TapDB Target", "target"),
-            ("Auth Mode", settings.auth_mode),
-        ]
-    )
+    rows = [
+        row for row in deployment_details(settings, resolve_git_metadata().model_dump())
+        if row[0] != "Config file"  # CLI Core includes the selected config path.
+    ]
+    rows.append(("Logs directory", str(settings.logs_dir)))
 
     pid_file = settings.state_dir / "gui.pid"
     if pid_file.exists():
@@ -75,9 +60,8 @@ spec = CliSpec(
     xdg=XdgSpec(
         app_dir_name=xdg.get_app_dir_name(),
     ),
-    policy=PolicySpec(),
     config=ConfigSpec(
-        xdg_relative_path=xdg.get_config_filename(),
+        env_var="ZEBRA_DAY_CONFIG_PATH",
         template_bytes=build_default_config_template(),
         validator=validate_settings_yaml,
     ),
@@ -94,7 +78,6 @@ spec = CliSpec(
                 name="zebra-day-conda",
                 kind="conda",
                 entry_guidance="source ./activate <deploy-name>",
-                detect=BackendDetectSpec(env_vars=("CONDA_PREFIX",)),
                 validation=BackendValidationSpec(env_vars=("CONDA_PREFIX",)),
             )
         ],
@@ -197,9 +180,9 @@ app = create_app(spec)
 cli = app
 
 
-def main() -> None:
-    raise SystemExit(run(spec))
+def main() -> int:
+    return run(spec)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

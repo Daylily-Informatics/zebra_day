@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import html as html_mod
 import logging
+import json
+import re
 import socketserver
 import threading
 from dataclasses import dataclass
@@ -52,6 +54,17 @@ class PrinterProfile:
     # Friendly name shown in HTML title
     friendly_name: str = ""
     buffer_full: bool = False
+    silent: bool = False
+    web_only: bool = False
+    length: int = 240
+    width: int = 800
+    tracking: str = "GAP/NOTCH"
+    method: str = "THERMAL-TRANS."
+    sensor: str = "TRANSMISSIVE"
+    location: str | None = ""
+    aquarium_id: str | None = ""
+    zebra_euid: str | None = ""
+    last_format: str = ""
 
     def __post_init__(self) -> None:
         if not self.friendly_name:
@@ -84,6 +97,27 @@ class _ZplHandler(socketserver.StreamRequestHandler):
 
 def _build_zpl_response(cmd: str, p: PrinterProfile) -> str | None:
     """Return the response string for a ZPL command, or None if unknown."""
+    if p.silent or p.web_only:
+        return None
+    keys = {"device.location": "location", "device.user_p1": "aquarium_id",
+            "device.user_p2": "zebra_euid"}
+    if cmd.startswith("! U1 getvar "):
+        key = keys.get(cmd.split('"')[1])
+        value = getattr(p, key) if key else None
+        return ('"?"' if value is None else json.dumps(value)) + "\r\n"
+    if cmd.startswith("{}"):
+        changes = json.loads(cmd[2:])
+        applied = {}
+        for key, value in changes.items():
+            if key in keys and getattr(p, keys[key]) is not None:
+                setattr(p, keys[key], value)
+                applied[key] = value
+        return json.dumps(applied) + "\r\n"
+    if cmd.startswith("! U1 setvar "):
+        for key, value in re.findall(r'setvar "([^"]+)" "([^"]*)"', cmd):
+            if key in keys and getattr(p, keys[key]) is not None:
+                setattr(p, keys[key], value)
+        return ""
     if cmd == "~HI":
         return f"\x02{p.model},{p.firmware},{p.dots_per_mm},{p.memory}\r\n\x03"
     if cmd == "~HQSN":
@@ -110,13 +144,29 @@ def _build_zpl_response(cmd: str, p: PrinterProfile) -> str | None:
             f"Serial: {p.serial}\r\n"
             f"Firmware: {p.firmware}\r\n"
             f"Resolution: {p.dots_per_mm} dots/mm\r\n"
-            "GAP/NOTCH           MEDIA TYPE\r\n"
-            "0240                LABEL LENGTH\r\n"
-            "0800                PRINT WIDTH\r\n"
+            f"{p.tracking}           MEDIA TYPE\r\n"
+            f"{p.length:04d}                LABEL LENGTH\r\n"
+            f"{p.width:04d}                PRINT WIDTH\r\n"
+            f"{p.method}      PRINT METHOD\r\n"
+            f"{p.sensor}        SENSOR SELECT\r\n"
             "CALIBRATION         HEAD CLOSE\r\n"
             f"Memory: {p.memory}\r\n"
             f"Label Count: {p.label_count}\r\n\x03"
         )
+    if cmd.startswith("^XA") and cmd.endswith("^JUS^XZ"):
+        # Apply only the settings reported by this simulated model.
+        for code, value in re.findall(r"\^(MN|MT|JS)([A-Z])", cmd):
+            if code == "MN":
+                p.tracking = {"N": "CONTINUOUS", "W": "GAP/NOTCH", "M": "MARK"}[value]
+            elif code == "MT":
+                p.method = {"D": "DIRECT-THERMAL", "T": "THERMAL-TRANS."}[value]
+            elif code == "JS":
+                p.sensor = {"T": "TRANSMISSIVE", "R": "REFLECTIVE"}[value]
+        return ""
+    if cmd.startswith("^XA") and "^XZ" in cmd:
+        p.last_format = cmd
+        p.label_count += 1
+        return ""
     # Unknown command — real printers often just ignore these
     return None
 
@@ -137,6 +187,9 @@ def _make_http_handler_class(profile: PrinterProfile) -> type:
 
         def do_GET(self) -> None:  # noqa: N802
             p = self._profile
+            if p.silent:
+                self.close_connection = True
+                return
             safe_model = html_mod.escape(p.model)
             safe_serial = html_mod.escape(p.serial)
             safe_name = html_mod.escape(p.friendly_name)
@@ -193,7 +246,8 @@ class SimulatedPrinter:
 
         # ZPL server
         socketserver.TCPServer.allow_reuse_address = True
-        self._zpl_server = socketserver.TCPServer((self.host, self.zpl_port), _ZplHandler)
+        self._zpl_server = socketserver.ThreadingTCPServer((self.host, self.zpl_port), _ZplHandler)
+        self._zpl_server.daemon_threads = True
         self._zpl_server._profile = self.profile  # type: ignore[attr-defined]
         self._zpl_thread = threading.Thread(
             target=self._zpl_server.serve_forever,
@@ -204,7 +258,12 @@ class SimulatedPrinter:
 
         # HTTP server
         handler_cls = _make_http_handler_class(self.profile)
-        self._http_server = HTTPServer((self.host, self.http_port), handler_cls)
+        try:
+            self._http_server = HTTPServer((self.host, self.http_port), handler_cls)
+        except OSError:
+            self._zpl_server.shutdown()
+            self._zpl_server.server_close()
+            raise
         self._http_thread = threading.Thread(
             target=self._http_server.serve_forever,
             name=f"sim-http-{self.host}:{self.http_port}",

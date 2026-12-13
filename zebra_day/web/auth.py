@@ -22,7 +22,6 @@ from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
 
 import httpx
-import yaml
 from daylily_auth_cognito.browser import session as cognito_session
 from daylily_auth_cognito.browser.oauth import build_logout_url
 from daylily_auth_cognito.browser.session import (
@@ -257,83 +256,26 @@ def get_cognito_import_error() -> str | None:
         return str(exc)
 
 
-def _daycog_config_path() -> Path:
-    xdg_config_home = os.environ.get("XDG_CONFIG_HOME")
-    base_dir = Path(xdg_config_home).expanduser() if xdg_config_home else Path.home() / ".config"
-    return base_dir / "daycog" / "config.yaml"
-
-
-def _load_daycog_file_values() -> dict[str, str]:
-    path = _daycog_config_path()
-    if not path.exists():
-        raise RuntimeError(f"daycog config store is required: {path}")
-    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
-    if not isinstance(payload, dict):
-        raise RuntimeError(f"daycog config store must be a YAML mapping: {path}")
-    return {str(key): str(value) for key, value in payload.items() if value is not None}
-
-
 def load_daycog_contract() -> dict[str, str]:
-    """Load the process env first, then fill gaps from the daycog config file."""
-    values = {key: _clean(os.environ.get(key)) for key in os.environ}
-    env_contract = {
-        "region": _clean(values.get("COGNITO_REGION") or values.get("AWS_REGION")),
-        "user_pool_id": _clean(values.get("COGNITO_USER_POOL_ID")),
-        "app_client_id": _clean(values.get("COGNITO_APP_CLIENT_ID")),
-        "aws_profile": _clean(values.get("AWS_PROFILE")),
-        "cognito_domain": _validate_runtime_cognito_domain(values.get("COGNITO_DOMAIN")),
-        "client_name": _clean(values.get("COGNITO_CLIENT_NAME")),
-        "callback_url": _clean(
-            values.get("COGNITO_CALLBACK_URL")
-            or values.get("COGNITO_REDIRECT_URI")
-            or values.get("COGNITO_REDIRECT_URL")
-        ),
-        "logout_url": _clean(values.get("COGNITO_LOGOUT_URL")),
-    }
-    required = ("region", "user_pool_id", "app_client_id", "cognito_domain")
-    if all(env_contract[key] for key in required):
-        return env_contract
+    """Read one selected daycog contract. Never mix account settings from several sources."""
+    from daylily_auth_cognito.cli.config import CognitoConfig
 
-    file_values = _load_daycog_file_values()
-    if not file_values:
-        raise ValueError(f"No daycog config file found at {_daycog_config_path()}")
-
-    contract = {
-        "region": _clean(
-            values.get("COGNITO_REGION")
-            or values.get("AWS_REGION")
-            or file_values.get("COGNITO_REGION")
-            or file_values.get("AWS_REGION")
-        ),
-        "user_pool_id": _clean(
-            values.get("COGNITO_USER_POOL_ID") or file_values.get("COGNITO_USER_POOL_ID")
-        ),
-        "app_client_id": _clean(
-            values.get("COGNITO_APP_CLIENT_ID") or file_values.get("COGNITO_APP_CLIENT_ID")
-        ),
-        "aws_profile": _clean(values.get("AWS_PROFILE") or file_values.get("AWS_PROFILE")),
-        "cognito_domain": _validate_runtime_cognito_domain(
-            values.get("COGNITO_DOMAIN") or file_values.get("COGNITO_DOMAIN")
-        ),
-        "client_name": _clean(
-            values.get("COGNITO_CLIENT_NAME") or file_values.get("COGNITO_CLIENT_NAME")
-        ),
-        "callback_url": _clean(
-            values.get("COGNITO_CALLBACK_URL")
-            or values.get("COGNITO_REDIRECT_URI")
-            or values.get("COGNITO_REDIRECT_URL")
-            or file_values.get("COGNITO_CALLBACK_URL")
-            or file_values.get("COGNITO_REDIRECT_URI")
-            or file_values.get("COGNITO_REDIRECT_URL")
-        ),
-        "logout_url": _clean(
-            values.get("COGNITO_LOGOUT_URL") or file_values.get("COGNITO_LOGOUT_URL")
-        ),
+    path = Path(_clean(os.environ.get("ZEBRA_DAY_DAYCOG_CONFIG_PATH")))
+    if not path.is_absolute():
+        raise ValueError("Set ZEBRA_DAY_DAYCOG_CONFIG_PATH to an absolute daycog configuration file")
+    cfg = CognitoConfig.from_file(path)
+    if not cfg.cognito_domain:
+        raise ValueError("The selected daycog file requires COGNITO_DOMAIN")
+    return {
+        "region": cfg.region,
+        "user_pool_id": cfg.user_pool_id,
+        "app_client_id": cfg.app_client_id,
+        "aws_profile": cfg.aws_profile or "",
+        "cognito_domain": cfg.cognito_domain,
+        "client_name": cfg.client_name or "",
+        "callback_url": cfg.callback_url or "",
+        "logout_url": cfg.logout_url or "",
     }
-    missing = [key for key in required if not contract[key]]
-    if missing:
-        raise ValueError("daycog config file is missing required values: " + ", ".join(missing))
-    return contract
 
 
 SERVER_INSTANCE_ID = secrets.token_urlsafe(16)
@@ -342,6 +284,8 @@ _PUBLIC_BASE_URL_ENV = "ZEBRA_DAY_PUBLIC_BASE_URL"
 
 def recovery_card_origin() -> str:
     """Cards are opened on another device and need the configured service origin."""
+    from ipaddress import ip_address
+
     configured = _clean(os.environ.get(_PUBLIC_BASE_URL_ENV))
     message = f"Set {_PUBLIC_BASE_URL_ENV} to the Zebra Day HTTP or HTTPS origin before exporting recovery cards."
     try:
@@ -361,6 +305,17 @@ def recovery_card_origin() -> str:
         or any(char.isspace() for char in configured)
     ):
         raise ValueError(message)
+    host = parts.hostname.lower().rstrip(".")
+    if not host or host == "localhost" or host.endswith(".localhost"):
+        raise ValueError(message)
+    try:
+        address = ip_address(host)
+    except ValueError:
+        pass  # Configured DNS names are resolved on the device scanning the card.
+    else:
+        endpoint = getattr(address, "ipv4_mapped", None) or address
+        if endpoint.is_loopback or endpoint.is_unspecified:
+            raise ValueError(message)
     return f"{parts.scheme}://{parts.netloc}"
 
 
@@ -835,7 +790,7 @@ class CognitoAuthMiddleware(BaseHTTPMiddleware):
             issuer = "zebra-day"
             subject = "bloom"
             kind = "service"
-        elif mode in {"service_token", "dag_read", "atlas_labels"}:
+        elif mode in {"service_token", "dag_read", "atlas_labels", "fleet_observer"}:
             issuer = "zebra-day"
             subject = mode
             kind = "service"
@@ -861,7 +816,7 @@ class CognitoAuthMiddleware(BaseHTTPMiddleware):
         )
         token = set_invocation_attribution(actor)
         try:
-            with attribution_scope(actor):
+            with attribution_scope(actor, roles=user.get('roles') or ()):
                 return await call_next(request)  # type: ignore[no-any-return]
         finally:
             reset_invocation_attribution(token)
@@ -901,6 +856,16 @@ class CognitoAuthMiddleware(BaseHTTPMiddleware):
 
         print_hash = os.environ.get("ZEBRA_BLOOM_PRINT_TOKEN_SHA256", "")
         header = request.headers.get("authorization", "")
+        observer = os.environ.get("ZEBRA_FLEET_OBSERVER_SHA256", "")
+        if observer and header.startswith("Bearer ") and hmac.compare_digest(
+                hashlib.sha256(header[7:].encode()).hexdigest(), observer):
+            if request.method != "GET" or request.url.path not in {
+                    "/health", "/obs_services", "/api_health", "/endpoint_health",
+                    "/db_health", "/auth_health", "/my_health"}:
+                return Response(status_code=403)
+            request.state.user = {"service_principal": True, "auth_mode": "fleet_observer"}
+            request.state.auth_mode = "fleet_observer"
+            return await self._continue_authenticated(request, call_next)
         atlas_hash = os.environ.get("ZEBRA_ATLAS_LABEL_TOKEN_SHA256", "")
         if atlas_hash and header.startswith("Bearer ") and hmac.compare_digest(
             hashlib.sha256(header[7:].encode()).hexdigest(), atlas_hash

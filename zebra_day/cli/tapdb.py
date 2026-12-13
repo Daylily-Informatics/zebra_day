@@ -9,8 +9,9 @@ from typing import TYPE_CHECKING
 
 import typer
 from cli_core_yo import ccyo_out
+from cli_core_yo.runtime import get_context
 
-from zebra_day.cli._registry_v2 import REQUIRED_MUTATING, register_group_commands
+from zebra_day.cli._commands import FORWARD, REQUIRED_MUTATING, register_group_commands
 from zebra_day.settings import ZebraDaySettings
 
 if TYPE_CHECKING:
@@ -51,22 +52,20 @@ def _run_tapdb(settings: ZebraDaySettings, args: list[str]) -> None:
     env["TAPDB_DOMAIN_CODE"] = str(settings.tapdb_domain_code)
     env["TAPDB_DOMAIN_REGISTRY_PATH"] = str(domain_registry_path)
     env["TAPDB_PREFIX_REGISTRY_PATH"] = str(prefix_registry_path)
+    attribution = get_context().invocation.get("attribution")
     result = subprocess.run(
         [
             "tapdb",
             "--config",
             str(tapdb_config_path),
+            "--client-id", settings.tapdb_client_id,
+            "--database-name", settings.tapdb_database_name,
+            *(["--attribution", str(attribution)] if attribution else []),
             *args,
         ],
         env=env,
-        capture_output=True,
-        text=True,
     )
-    if result.stdout:
-        ccyo_out.print_text(result.stdout.rstrip())
-    if result.returncode != 0:
-        if result.stderr:
-            ccyo_out.error(result.stderr.strip())
+    if result.returncode:
         raise typer.Exit(result.returncode)
 
 
@@ -122,17 +121,11 @@ def _ensure_local_tapdb_namespace_config(settings: ZebraDaySettings) -> None:
             "--user",
             "postgres",
             "--database",
-            str(settings.tapdb_physical_database or settings.tapdb_database_name),
+            str(settings.tapdb_physical_database),
         ],
         env=env,
-        capture_output=True,
-        text=True,
     )
-    if init_result.stdout:
-        ccyo_out.print_text(init_result.stdout.rstrip())
-    if init_result.returncode != 0:
-        if init_result.stderr:
-            ccyo_out.error(init_result.stderr.strip())
+    if init_result.returncode:
         raise typer.Exit(init_result.returncode)
 
     update_result = subprocess.run(
@@ -163,19 +156,13 @@ def _ensure_local_tapdb_namespace_config(settings: ZebraDaySettings) -> None:
             "--ui-port",
             str(settings.tapdb_local_ui_port),
             "--database",
-            str(settings.tapdb_physical_database or settings.tapdb_database_name),
+            str(settings.tapdb_physical_database),
             "--schema-name",
             str(settings.tapdb_schema_name),
         ],
         env=env,
-        capture_output=True,
-        text=True,
     )
-    if update_result.stdout:
-        ccyo_out.print_text(update_result.stdout.rstrip())
-    if update_result.returncode != 0:
-        if update_result.stderr:
-            ccyo_out.error(update_result.stderr.strip())
+    if update_result.returncode:
         raise typer.Exit(update_result.returncode)
 
 
@@ -208,7 +195,7 @@ def db_passthrough(
 def prepare_templates() -> None:
     """Seed core and Zebra Day templates through TapDB's operator connection."""
     settings = ZebraDaySettings.from_context()
-    pack = Path(__file__).resolve().parents[2] / "config" / "tapdb_templates"
+    pack = Path(__file__).resolve().parents[1] / "etc" / "tapdb_templates"
     if not (pack / "zebra_day" / "templates.json").is_file():
         raise FileNotFoundError(f"Zebra Day TapDB template pack is missing: {pack}")
     _run_tapdb(settings, ["db", "data", "seed", "--config", str(pack), "--include-workflow"])
@@ -254,7 +241,7 @@ def register(registry: CommandRegistry, spec: CliSpec) -> None:
         "db",
         db_passthrough,
         help_text="Pass through to `tapdb db ...`.",
-        policy=REQUIRED_MUTATING,
+        policy=FORWARD,
     )
     registry.add_command(
         "tapdb",
@@ -268,12 +255,12 @@ def register(registry: CommandRegistry, spec: CliSpec) -> None:
         "pg",
         pg_passthrough,
         help_text="Pass through to `tapdb pg ...`.",
-        policy=REQUIRED_MUTATING,
+        policy=FORWARD,
     )
     registry.add_command(
         "tapdb",
         "aurora",
         aurora_passthrough,
         help_text="Pass through to `tapdb aurora ...`.",
-        policy=REQUIRED_MUTATING,
+        policy=FORWARD,
     )

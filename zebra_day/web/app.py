@@ -184,7 +184,21 @@ def create_app(
     templates = Jinja2Templates(directory=str(_TEMPLATES_PATH))
     app.state.templates = templates
 
-    from zebra_day.web.routers import api, ui
+    from zebra_day.web.routers import api, ui, workspace
+
+    @app.exception_handler(PermissionError)
+    async def denied(_request: Request, exc: PermissionError):
+        return JSONResponse({"detail": str(exc)}, status_code=403)
+
+    @app.exception_handler(ValueError)
+    async def invalid(_request: Request, exc: ValueError):
+        return JSONResponse({"detail": str(exc)}, status_code=422)
+
+    @app.exception_handler(KeyError)
+    async def absent(_request: Request, exc: KeyError):
+        return JSONResponse({"detail": str(exc)}, status_code=404)
+
+    app.include_router(workspace.router, prefix="/api/v1", tags=["fleet"])
 
     app.include_router(ui.router)
     app.include_router(api.router, prefix="/api/v1", tags=["api"])
@@ -218,7 +232,15 @@ def create_app(
         return JSONResponse(status_code=200 if backend_ready else 503, content=payload)
 
     @app.get("/health")
-    async def health(request: Request):
+    def health(request: Request):
+        from zebra_day.monitoring import snapshot
+        fleet = None
+        if getattr(request.state, "auth_mode", "") == "fleet_observer":
+            try:
+                fleet = snapshot(request.app.state.zebra_day)
+            except Exception:
+                _log.exception("Printer observations unavailable")
+                fleet = {"version": 1, "status": "unavailable"}
         auth_mode = resolved_settings.auth_mode
         return app.state.observability.with_projection(
             request,
@@ -226,6 +248,7 @@ def create_app(
             status="ok",
             payload={
                 "checks": {
+                    **({"printer_fleet": fleet} if fleet is not None else {}),
                     "process": {
                         "status": "ok",
                         "started_at": app.state.observability.started_at,
@@ -253,6 +276,8 @@ def create_app(
         payload = app.state.observability.obs_services_payload(
             auth_mode=resolved_settings.auth_mode
         )
+        if resolved_settings.fleet:
+            payload["capabilities"] = [*payload.get("capabilities", []), "printer_fleet_v1"]
         if getattr(app.state, "tapdb_universal_configured", False):
             fragment = app.state.tapdb_dag_v2_advertisement
             manifest = fragment["dag_v2"]

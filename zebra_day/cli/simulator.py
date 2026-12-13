@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import typer
 from cli_core_yo import ccyo_out
 
-from zebra_day.cli._registry_v2 import (
+from zebra_day.cli._commands import (
     REQUIRED,
     REQUIRED_MUTATING,
     REQUIRED_MUTATING_LONG_RUNNING,

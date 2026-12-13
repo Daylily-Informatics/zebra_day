@@ -10,9 +10,11 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from cli_core_yo.errors import ContextNotInitializedError
 from cli_core_yo.runtime import get_context
 
 from zebra_day import paths as xdg
+from zebra_day.fleet_access import Fleet
 from zebra_day.rbac import normalize_group_role_map
 
 DEFAULT_HOST = "0.0.0.0"
@@ -41,10 +43,6 @@ DEFAULT_ALLOWED_EMAIL_DOMAINS = [
     "daylilyinformatics.com",
 ]
 ZERO_TENANT_ID = "00000000-0000-0000-0000-000000000000"
-
-
-def _default_session_secret_key() -> str:
-    return os.environ.get("ZEBRA_DAY_SESSION_SECRET", "").strip()
 
 
 def _normalize_string_list(value: Any) -> list[str]:
@@ -120,7 +118,7 @@ def build_default_config_template(deployment: str | None = None) -> bytes:
             "dag_read_service_token_env": "ZEBRA_DAY_DAG_READ_SERVICE_TOKEN",
             "dag_read_actor": "",
             "session_cookie_name": "zebra_day_session",
-            "session_secret_key": _default_session_secret_key(),
+            "session_secret_key": "",
             "callback_path": "/auth/callback",
             "logout_path": "/auth/logout",
             "external_broker": {
@@ -150,16 +148,9 @@ def build_default_config_template(deployment: str | None = None) -> bytes:
             "physical_database": f"tapdb_{deployment_code.replace('-', '_')}",
             "local_db_port": DEFAULT_TAPDB_LOCAL_DB_PORT,
             "local_ui_port": DEFAULT_TAPDB_LOCAL_UI_PORT,
-            "config_path": str(
-                Path.home()
-                / ".config"
-                / "tapdb"
-                / DEFAULT_TAPDB_CLIENT_ID
-                / f"{DEFAULT_TAPDB_CLIENT_ID}-{deployment_code}"
-                / "tapdb-config.yaml"
-            ),
-            "domain_registry_path": "/absolute/path/to/domain_code_registry.json",
-            "prefix_ownership_registry_path": "/absolute/path/to/prefix_ownership_registry.json",
+            "config_path": "",
+            "domain_registry_path": "",
+            "prefix_ownership_registry_path": "",
         },
         "discovery": {
             "default_scan_wait_seconds": 0.5,
@@ -178,6 +169,13 @@ def build_default_config_template(deployment: str | None = None) -> bytes:
     return rendered.encode("utf-8")
 
 
+def _tapdb_path(tapdb: dict[str, Any], key: str) -> Path:
+    value = str(tapdb.get(key) or "").strip()
+    if not value or not Path(value).is_absolute() or value.startswith("/absolute/path/to/"):
+        raise ValueError(f"Set tapdb.{key} to the absolute path for this deployment")
+    return Path(value)
+
+
 def validate_settings_yaml(content: str) -> list[str]:
     """Validate deployment-scoped zebra_day config."""
     try:
@@ -189,10 +187,19 @@ def validate_settings_yaml(content: str) -> list[str]:
         return ["Root YAML object must be a mapping"]
 
     errors: list[str] = []
+    if "fleet" in config:
+        try:
+            Fleet.model_validate(config["fleet"])
+        except ValueError as error:
+            errors.append(str(error))
     for section in ("service", "authentication", "tapdb"):
         value = config.get(section)
         if not isinstance(value, dict):
             errors.append(f"Missing or invalid required section: '{section}'")
+
+    service = config.get("service")
+    if isinstance(service, dict) and service.get("deployment_code") != xdg.get_deployment_code():
+        errors.append("service.deployment_code must match ZEBRA_DAY_DEPLOYMENT_CODE")
 
     deployment = config.get("deployment")
     if not isinstance(deployment, dict) or not isinstance(deployment.get("is_production"), bool):
@@ -226,7 +233,7 @@ def validate_settings_yaml(content: str) -> list[str]:
             if str(key).strip()
         }:
             errors.append("authentication.group_role_map values must be OPERATOR or ADMIN")
-        if not str(auth.get("session_secret_key") or "").strip():
+        if not (os.environ.get("ZEBRA_DAY_SESSION_SECRET") or str(auth.get("session_secret_key") or "").strip()):
             errors.append("authentication.session_secret_key is required")
         if not _normalize_string_list(auth.get("allowed_email_domains")):
             errors.append("authentication.allowed_email_domains must contain at least one domain")
@@ -255,12 +262,11 @@ def validate_settings_yaml(content: str) -> list[str]:
             errors.append("tapdb.database_name is required")
         if not str(tapdb.get("schema_name") or "").strip():
             errors.append("tapdb.schema_name is required")
-        if not str(tapdb.get("config_path") or "").strip():
-            errors.append("tapdb.config_path is required")
-        if not str(tapdb.get("domain_registry_path") or "").strip():
-            errors.append("tapdb.domain_registry_path is required")
-        if not str(tapdb.get("prefix_ownership_registry_path") or "").strip():
-            errors.append("tapdb.prefix_ownership_registry_path is required")
+        for field in ("config_path", "domain_registry_path", "prefix_ownership_registry_path"):
+            try:
+                _tapdb_path(tapdb, field)
+            except ValueError as error:
+                errors.append(str(error))
 
     return errors
 
@@ -319,6 +325,7 @@ class ZebraDaySettings:
     cognito_group_role_map: dict[str, str]
     default_scan_wait_seconds: float
     default_http_port: int | None
+    fleet: Fleet | None = None
 
     def __post_init__(self) -> None:
         ca_bundle = str(self.external_broker_ca_bundle or "").strip()
@@ -350,14 +357,16 @@ class ZebraDaySettings:
 
     @classmethod
     def from_context(cls, deployment: str | None = None) -> ZebraDaySettings:
-        deployment_code = xdg.sanitize_deployment_code(deployment or xdg.get_deployment_code())
-        config_path = Path(os.environ.get("ZEBRA_DAY_CONFIG_PATH") or xdg.get_config_file_path())
+        deployment_code = xdg.get_deployment_code(deployment)
+        config_path = xdg.get_config_file_path()
         merged = _load_yaml(config_path)
         for section in ("service", "authentication", "tapdb", "discovery", "deployment", "ui"):
             if not isinstance(merged.get(section), dict):
                 raise ValueError(f"Zebra Day config section {section!r} is required")
 
-        service = merged.get("service") or {}
+        service = merged["service"]
+        if service.get("deployment_code") != deployment_code:
+            raise ValueError(f"service.deployment_code in {config_path} must match {deployment_code}")
         auth = merged.get("authentication") or {}
         tapdb = merged.get("tapdb") or {}
         discovery = merged.get("discovery") or {}
@@ -396,22 +405,9 @@ class ZebraDaySettings:
             raise ValueError("tapdb.local_ui_port is required")
         local_db_port = int(str(tapdb["local_db_port"]).strip())
         local_ui_port = int(str(tapdb["local_ui_port"]).strip())
-        tapdb_config_value = str(tapdb.get("config_path") or "").strip()
-        if not tapdb_config_value:
-            raise ValueError("tapdb.config_path is required")
-        tapdb_config_path = Path(tapdb_config_value).expanduser()
-        tapdb_domain_registry_value = str(tapdb.get("domain_registry_path") or "").strip()
-        if not tapdb_domain_registry_value:
-            raise ValueError("tapdb.domain_registry_path is required")
-        tapdb_prefix_ownership_registry_value = str(
-            tapdb.get("prefix_ownership_registry_path") or ""
-        ).strip()
-        if not tapdb_prefix_ownership_registry_value:
-            raise ValueError("tapdb.prefix_ownership_registry_path is required")
-        tapdb_domain_registry_path = Path(tapdb_domain_registry_value).expanduser()
-        tapdb_prefix_ownership_registry_path = Path(
-            tapdb_prefix_ownership_registry_value
-        ).expanduser()
+        tapdb_config_path = _tapdb_path(tapdb, "config_path")
+        tapdb_domain_registry_path = _tapdb_path(tapdb, "domain_registry_path")
+        tapdb_prefix_ownership_registry_path = _tapdb_path(tapdb, "prefix_ownership_registry_path")
 
         return cls(
             deployment_code=deployment_code,
@@ -420,7 +416,7 @@ class ZebraDaySettings:
             deployment_is_production=bool(deployment_chrome["is_production"]),
             ui_show_environment_chrome=bool(ui.get("show_environment_chrome", True)),
             config_path=config_path,
-            config_dir=xdg.get_config_dir(),
+            config_dir=config_path.parent,
             data_dir=xdg.get_data_dir(),
             state_dir=xdg.get_state_dir(),
             cache_dir=xdg.get_cache_dir(),
@@ -443,7 +439,7 @@ class ZebraDaySettings:
                 ) or ""
             ),
             dag_read_actor=str(auth.get("dag_read_actor") or ""),
-            session_secret_key=str(auth.get("session_secret_key") or "").strip(),
+            session_secret_key=str(os.environ.get("ZEBRA_DAY_SESSION_SECRET") or auth.get("session_secret_key") or "").strip(),
             session_cookie_name=str(auth.get("session_cookie_name") or "zebra_day_session"),
             allowed_email_domains=_normalize_string_list(
                 auth.get("allowed_email_domains") or DEFAULT_ALLOWED_EMAIL_DOMAINS
@@ -528,6 +524,7 @@ class ZebraDaySettings:
             tapdb_physical_database=physical_database,
             tapdb_local_db_port=local_db_port,
             tapdb_local_ui_port=local_ui_port,
+            fleet=Fleet.model_validate(merged["fleet"]) if "fleet" in merged else None,
             tapdb_config_path=tapdb_config_path,
             tapdb_domain_registry_path=tapdb_domain_registry_path,
             tapdb_prefix_ownership_registry_path=tapdb_prefix_ownership_registry_path,
@@ -549,6 +546,6 @@ class ZebraDaySettings:
 def _runtime_auth_mode_override() -> str | None:
     try:
         invocation = get_context().invocation
-    except Exception:
+    except ContextNotInitializedError:
         return None
     return "none" if bool(invocation.get("no_auth")) else None
