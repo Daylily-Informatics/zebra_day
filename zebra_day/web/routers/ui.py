@@ -195,13 +195,16 @@ def printers_by_lab(request: Request, lab: str):
 
 def _recovery_card_download(request: Request, lab: str, printer_euid: str | None = None):
     from zebra_day.recovery_cards import recovery_cards_pdf
-    from zebra_day.web.auth import runtime_public_base_url
+    from zebra_day.web.auth import recovery_card_origin
 
     records = _client(request).repository.recovery_card_records(lab, printer_euid)
     if not records:
         raise HTTPException(404, "Printer is not registered in this lab" if printer_euid
                             else "No registered printers in this lab")
-    origin = runtime_public_base_url(request.app.state.settings).rstrip("/")
+    try:
+        origin = recovery_card_origin()
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     def printer_url(printer):
         path = request.app.url_path_for("printer_recovery_page", lab=quote(printer.lab, safe=""),

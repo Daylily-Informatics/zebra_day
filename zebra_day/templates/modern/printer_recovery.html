@@ -124,7 +124,7 @@ async function operate(action) {
     ' to this serial and save the printer configuration?' : 'Calibrate this printer now? It may feed several blank labels.';
   if (!window.confirm(prompt)) return;
   const key = [base, action, configuration].join('/');
-  let id = sessionStorage.getItem(key) || crypto.randomUUID();
+  const id = sessionStorage.getItem(key) || newZebraOperationId();
   sessionStorage.setItem(key, id);
   const v = await api('/operations', {method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({action, request_id:id, configuration_euid:configuration})});

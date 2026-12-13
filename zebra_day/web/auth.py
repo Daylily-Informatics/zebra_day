@@ -340,6 +340,30 @@ SERVER_INSTANCE_ID = secrets.token_urlsafe(16)
 _PUBLIC_BASE_URL_ENV = "ZEBRA_DAY_PUBLIC_BASE_URL"
 
 
+def recovery_card_origin() -> str:
+    """Cards are opened on another device and need the configured service origin."""
+    configured = _clean(os.environ.get(_PUBLIC_BASE_URL_ENV))
+    message = f"Set {_PUBLIC_BASE_URL_ENV} to the Zebra Day HTTP or HTTPS origin before exporting recovery cards."
+    try:
+        parts = urlsplit(configured)
+        port = parts.port
+    except ValueError as exc:
+        raise ValueError(message) from exc
+    if (
+        parts.scheme not in {"https", "http"}
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+        or port == 0
+        or parts.path not in {"", "/"}
+        or parts.query
+        or parts.fragment
+        or any(char.isspace() for char in configured)
+    ):
+        raise ValueError(message)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
 def get_server_instance_id() -> str:
     """Return the process-scoped server instance identifier."""
     return SERVER_INSTANCE_ID

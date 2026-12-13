@@ -16,6 +16,8 @@ flowchart LR
 
 ## Hosted configuration
 
+Set `ZEBRA_DAY_PUBLIC_BASE_URL` to the service origin reachable from the operator’s device, including the scheme and any required port. Dayhoff supplies this setting for managed deployments. Exported recovery cards use it for both the QR code and the clickable link. If it is absent or invalid, the card download returns HTTP 503 and identifies the setting to correct.
+
 Dayhoff runs the `zebra-day` Compose service from an image pinned by digest. Its entry point starts the GUI and the versioned API in the same FastAPI process. Dayhoff terminates HTTPS upstream. The container listens for HTTP on its configured `HOST` and `PORT`. The DAY installation uses port 8118. The managed deployment uses `external_broker` for browser sessions and supplies credentials with defined scopes for machine callers.
 
 The container receives the deployment code, an absolute `ZEBRA_DAY_CONFIG_PATH`, and the authentication mode from Dayhoff. The service YAML identifies the TapDB configuration, namespace and registries. Lab codes, printer EUIDs and metadata, label profiles, shared ZPL templates, observations, drift records and print jobs live in TapDB. The filesystem holds deployment configuration, logs, and generated previews. Packaging a new version does not populate a fleet or select an image for a running deployment.
