@@ -956,12 +956,13 @@ class ZebraDayClient(PrinterRecovery):
             raise RevisionConflict("Print request ID belongs to a different label")
         if not created:
             return job
-        from zebra_day.hardware import ChassisConflict
-
         if not media_observed:
             try:
                 self.observe_for_print(lab, printer_euid)
-            except ChassisConflict:
+            except Exception:
+                # The socket send has not started. Settle the claim so retries
+                # cannot mistake an observation failure for a pending dispatch.
+                _log.exception("Printer observation failed before dispatch for %s/%s", lab, printer_euid)
                 job["status"] = "not_sent"
                 return self.repository.finish_print_job(request_id, job)
         try:

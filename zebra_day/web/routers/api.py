@@ -582,7 +582,7 @@ def print_response(job, *, include_content=True) -> PrintResponse:
     submitted = job["status"] == "submitted"
     return PrintResponse(
         success=submitted,
-        message=("Print request sent successfully" if submitted else "Printer identity changed. Label was not sent."
+        message=("Print request sent successfully" if submitted else "Could not confirm printer identity and media. Label was not sent."
                  if job["status"] == "not_sent" else "Dispatch outcome requires reconciliation"),
         zpl_content=job.get("rendered_zpl", "") if include_content else "",
         job_id=job["job_id"], job_euid=job["job_euid"], status=job["status"],

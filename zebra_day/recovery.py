@@ -6,9 +6,7 @@ from dataclasses import replace
 from uuid import UUID
 
 from zebra_day import hardware
-from zebra_day.logging_config import get_logger
 
-_log = get_logger(__name__)
 SAVED = "has_saved_configuration"
 CONTROL = "has_printer_operation"
 
@@ -245,14 +243,12 @@ class PrinterRecovery:
     def observe_for_print(self, lab, euid):
         # A printer without a registered physical identity has no serial-bound observation yet.
         printer = self.get_printer(euid, lab=lab)
-        if not printer or not printer.serial or printer.print_method != "socket":
+        if printer is None:
+            raise KeyError(f"Unknown printer {lab}/{euid}")
+        if not printer.serial or printer.print_method != "socket":
             return
-        try:
-            self.observe_printer(lab, euid)
-        except hardware.ChassisConflict:
-            raise
-        except Exception as error:
-            _log.warning("Could not record loaded media for %s/%s: %s", lab, euid, error)
+        # A serial-bound job must stop on either a read or a persistence failure.
+        self.observe_printer(lab, euid)
 
     def compare_configuration(self, lab, euid, snapshot):
         saved = self.repository.configuration(lab, euid, snapshot)
