@@ -30,7 +30,6 @@ if TYPE_CHECKING:
     from cli_core_yo.registry import CommandRegistry
     from cli_core_yo.spec import CliSpec
 
-gui_app = typer.Typer(help="TapDB-backed web GUI management")
 SERVER_META_FILE = "server-meta.json"
 
 
@@ -118,7 +117,6 @@ def _resolve_ssl(
     return str(resolved.cert_path), str(resolved.key_path), True
 
 
-@gui_app.command("start")
 def start(
     port: int = typer.Option(8118, "--port", "-p", help="Port to bind"),
     host: str = typer.Option("localhost", "--host", help="Host to bind"),
@@ -215,7 +213,6 @@ def start(
         _clear_runtime_meta(settings)
 
 
-@gui_app.command("stop")
 def stop() -> None:
     """Stop the zebra_day web GUI."""
     settings = ZebraDaySettings.from_context()
@@ -229,7 +226,6 @@ def stop() -> None:
     ccyo_out.success(f"Stopped GUI process {pid}")
 
 
-@gui_app.command("restart")
 def restart(
     port: int = typer.Option(8118, "--port", "-p", help="Port to bind"),
     host: str = typer.Option("localhost", "--host", help="Host to bind"),
@@ -246,7 +242,6 @@ def restart(
     start(port=port, host=host, ssl=ssl, cert=cert, key=key, background=True, reload=False, auth=None)
 
 
-@gui_app.command("status")
 def status() -> None:
     """Show zebra_day GUI process and log status."""
     settings = ZebraDaySettings.from_context()

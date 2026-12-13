@@ -19,9 +19,6 @@ if TYPE_CHECKING:
     from cli_core_yo.registry import CommandRegistry
     from cli_core_yo.spec import CliSpec
 
-cognito_app = typer.Typer(help="daycog-backed Cognito contract commands")
-_PASSTHROUGH_ARGS = typer.Argument(None, metavar="ARGS...")
-
 
 def _runtime_callback_url(settings: ZebraDaySettings) -> str:
     return f"{runtime_public_base_url(settings)}{settings.callback_path}"
@@ -49,7 +46,6 @@ def _status_payload(settings: ZebraDaySettings) -> dict[str, Any]:
     }
 
 
-@cognito_app.command("status")
 def status() -> None:
     """Show the resolved zebra_day Cognito contract."""
     settings = ZebraDaySettings.from_context()
@@ -68,7 +64,6 @@ def status() -> None:
     ccyo_out.detail(f"Configured logout URL: {payload['logout_url']}")
 
 
-@cognito_app.command("bind")
 def bind() -> None:
     """Print the runtime callback and logout URLs zebra_day expects."""
     settings = ZebraDaySettings.from_context()
@@ -87,7 +82,6 @@ def bind() -> None:
     ccyo_out.detail("Use daycog to create or update the matching app client.")
 
 
-@cognito_app.command("import")
 def import_context() -> None:
     """Load the active Cognito runtime contract from daycog."""
     payload = _status_payload(ZebraDaySettings.from_context())
@@ -99,7 +93,6 @@ def import_context() -> None:
     ccyo_out.detail(f"Client name: {payload['app_client_name']}")
 
 
-@cognito_app.command("validate")
 def validate() -> None:
     """Validate the bound Cognito contract against zebra_day expectations."""
     settings = ZebraDaySettings.from_context()
@@ -125,11 +118,11 @@ def validate() -> None:
     ccyo_out.success("Cognito contract validation passed")
 
 
-@cognito_app.command("daycog")
 def daycog_passthrough(
-    args: list[str] = _PASSTHROUGH_ARGS,
+    ctx: typer.Context,
 ) -> None:
     """Pass through to `daycog ...`."""
+    args = ctx.args
     if not args:
         raise typer.BadParameter("Missing daycog arguments")
     # Inherit the original terminal or pipe. Do not buffer, reformat or suppress warnings.

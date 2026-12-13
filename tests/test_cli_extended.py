@@ -185,7 +185,7 @@ def test_cognito_commands_cover_status_bind_import_validate_and_passthrough(
     assert len(invalid_payload["issues"]) == 2
 
     with pytest.raises(typer.BadParameter, match="Missing daycog arguments"):
-        cognito_module.daycog_passthrough([])
+        cognito_module.daycog_passthrough(SimpleNamespace(args=[]))
 
     config = str(tmp_path / "daycog.yaml")
     monkeypatch.setenv("ZEBRA_DAY_DAYCOG_CONFIG_PATH", config)
@@ -196,10 +196,10 @@ def test_cognito_commands_cover_status_bind_import_validate_and_passthrough(
         return SimpleNamespace(returncode=7 if argv[-1] == "broken" else 0)
 
     monkeypatch.setattr(cognito_module, "subprocess", SimpleNamespace(run=child))
-    cognito_module.daycog_passthrough(["config", "status"])
+    cognito_module.daycog_passthrough(SimpleNamespace(args=["config", "status"]))
     assert calls == [["daycog", "--config", config, "config", "status"]]
     with pytest.raises(Exit) as failure:
-        cognito_module.daycog_passthrough(["broken"])
+        cognito_module.daycog_passthrough(SimpleNamespace(args=["broken"]))
     assert failure.value.exit_code == 7
 
 

@@ -62,6 +62,10 @@ REQUIRED_MUTATING_LONG_RUNNING = CommandPolicy(
     prereq_tags={ZEBRA_RUNTIME_TAG},
 )
 
+COLLECT = CommandPolicy(
+    mutates_state=True, supports_json=True, supports_jsonl=True, long_running=True,
+    runtime_guard="required", prereq_tags={ZEBRA_RUNTIME_TAG},
+)
 FORWARD = CommandPolicy(
     mutates_state=True, forward_args=True, runtime_guard="required", prereq_tags={ZEBRA_RUNTIME_TAG}
 )

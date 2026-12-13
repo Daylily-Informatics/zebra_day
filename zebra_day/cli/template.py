@@ -22,8 +22,6 @@ if TYPE_CHECKING:
     from cli_core_yo.registry import CommandRegistry
     from cli_core_yo.spec import CliSpec
 
-template_app = typer.Typer(help="TapDB-backed template management")
-
 
 def _read_template_source(content: str) -> str:
     candidate = Path(content)
@@ -32,7 +30,6 @@ def _read_template_source(content: str) -> str:
     return content
 
 
-@template_app.command("list")
 def list_templates() -> None:
     """List available ZPL templates."""
     client = ZebraDayClient.from_context()
@@ -48,7 +45,6 @@ def list_templates() -> None:
         ccyo_out.bullet(name)
 
 
-@template_app.command("show")
 def show(template_name: str = typer.Argument(..., help="Template name")) -> None:
     """Print the raw ZPL for one template."""
     client = ZebraDayClient.from_context()
@@ -63,7 +59,6 @@ def show(template_name: str = typer.Argument(..., help="Template name")) -> None
     ccyo_out.print_text(str(template.get("zpl_content") or ""))
 
 
-@template_app.command("save")
 def save(
     filename: str = typer.Argument(..., help="Template name or filename"),
     content: str = typer.Option(..., "--content", "-c", help="Raw ZPL or path to a .zpl file"),
@@ -85,7 +80,6 @@ def save(
     ccyo_out.success(f"Saved template: {stem}")
 
 
-@template_app.command("delete")
 def delete(
     template_name: str = typer.Argument(..., help="Template name"),
     force: bool = typer.Option(False, "--force", help="Skip confirmation"),
@@ -102,7 +96,6 @@ def delete(
     ccyo_out.success(f"Deleted template: {template_name}")
 
 
-@template_app.command("preview")
 def preview(
     template_name: str = typer.Argument(..., help="Template name"),
     uid_barcode: str = typer.Option("", "--uid-barcode", help="UID barcode value"),
@@ -117,7 +110,6 @@ def preview(
     ccyo_out.success(f"Rendered preview: {png_url}")
 
 
-@template_app.command("public")
 def public_templates() -> None:
     """List importable public revisions and packaged styles requiring owner review."""
     from zebra_day.label_library import catalogue, packaged_styles
@@ -137,7 +129,6 @@ def public_templates() -> None:
         ccyo_out.bullet(" · ".join([item["name"], *item["graphics"], *item["commands"]]))
 
 
-@template_app.command("import-public")
 def import_label(
     key: str,
     lab: str = typer.Option(..., "--lab"),
@@ -159,7 +150,6 @@ def import_label(
         ccyo_out.success(f"{lab} · {result['id']} · version {result['number']} {state}")
 
 
-@template_app.command("activate")
 def activate(edition: str, lab: str = typer.Option(..., "--lab")) -> None:
     """Activate a saved edition in this lab only."""
     from zebra_day.label_library import activate_version
@@ -171,7 +161,6 @@ def activate(edition: str, lab: str = typer.Option(..., "--lab")) -> None:
         ccyo_out.success(f"Activated {edition} in {lab}")
 
 
-@template_app.command("library")
 def library(lab: str = typer.Option(..., "--lab")) -> None:
     """Show shared designs and this lab's activated versions."""
     from zebra_day.label_library import library as versions
@@ -185,7 +174,6 @@ def library(lab: str = typer.Option(..., "--lab")) -> None:
                             ", ".join(v["id"] for v in row["versions"]))
 
 
-@template_app.command("migration")
 def migration(lab: str = typer.Option(..., "--lab")) -> None:
     """Report the source revisions, graphics, mapped profiles and defaults for one lab."""
     with cli_attribution_scope():
@@ -200,7 +188,6 @@ def migration(lab: str = typer.Option(..., "--lab")) -> None:
             ccyo_out.bullet(f"{row['printer']} · default {row['default'] or 'Unassigned'}")
 
 
-@template_app.command("import-existing")
 def import_existing(lab: str = typer.Option(..., "--lab"),
                     source: Path = typer.Option(..., "--file", exists=True, dir_okay=False)) -> None:
     """Import one reviewed migration JSON document as an inactive private version."""

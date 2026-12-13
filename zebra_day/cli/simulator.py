@@ -20,7 +20,6 @@ if TYPE_CHECKING:
     from cli_core_yo.registry import CommandRegistry
     from cli_core_yo.spec import CliSpec
 
-sim_app = typer.Typer(help="Mock Zebra printer simulator for testing")
 
 # Module-level manager keeps state while the CLI process is alive.
 _manager = None
@@ -36,7 +35,6 @@ def _get_manager():
     return _manager
 
 
-@sim_app.command("start")
 def sim_start(
     host: str = typer.Option("0.0.0.0", "--host", "-b", help="Bind address"),
     zpl_port: int = typer.Option(9100, "--zpl-port", "-z", help="ZPL TCP port (default 9100)"),
@@ -95,7 +93,6 @@ def sim_start(
             mgr.stop_all()
 
 
-@sim_app.command("stop")
 def sim_stop(
     host: str = typer.Option("0.0.0.0", "--host", "-b", help="Bind address"),
     zpl_port: int = typer.Option(9100, "--zpl-port", "-z", help="ZPL TCP port"),
@@ -113,7 +110,6 @@ def sim_stop(
         ccyo_out.warning(f"No simulator found at {host}:{zpl_port}")
 
 
-@sim_app.command("list")
 def sim_list() -> None:
     """List all running simulators."""
     mgr = _get_manager()

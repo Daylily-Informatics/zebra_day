@@ -18,11 +18,6 @@ if TYPE_CHECKING:
     from cli_core_yo.registry import CommandRegistry
     from cli_core_yo.spec import CliSpec
 
-tapdb_app = typer.Typer(help="TapDB lifecycle wrappers")
-bootstrap_app = typer.Typer(help="TapDB bootstrap wrappers")
-tapdb_app.add_typer(bootstrap_app, name="bootstrap")
-_PASSTHROUGH_ARGS = typer.Argument(None, metavar="ARGS...")
-
 
 def _require_absolute_path(value: str, *, label: str) -> Path:
     path = Path(value).expanduser()
@@ -166,7 +161,6 @@ def _ensure_local_tapdb_namespace_config(settings: ZebraDaySettings) -> None:
         raise typer.Exit(update_result.returncode)
 
 
-@bootstrap_app.command("local")
 def bootstrap_local(
     no_gui: bool = typer.Option(True, "--no-gui/--gui", help="Skip or start the TapDB GUI"),
 ) -> None:
@@ -179,19 +173,17 @@ def bootstrap_local(
     _run_tapdb(settings, args)
 
 
-@tapdb_app.command("db")
 def db_passthrough(
-    args: list[str] = _PASSTHROUGH_ARGS,
+    ctx: typer.Context,
 ) -> None:
     """Pass through to `tapdb db ...`."""
-    resolved_args = list(args or [])
+    resolved_args = ctx.args
     if not resolved_args:
         ccyo_out.error("Missing tapdb db arguments")
         raise typer.Exit(1)
     _run_tapdb(ZebraDaySettings.from_context(), ["db", *resolved_args])
 
 
-@tapdb_app.command("prepare-templates")
 def prepare_templates() -> None:
     """Seed core and Zebra Day templates through TapDB's operator connection."""
     settings = ZebraDaySettings.from_context()
@@ -201,24 +193,22 @@ def prepare_templates() -> None:
     _run_tapdb(settings, ["db", "data", "seed", "--config", str(pack), "--include-workflow"])
 
 
-@tapdb_app.command("pg")
 def pg_passthrough(
-    args: list[str] = _PASSTHROUGH_ARGS,
+    ctx: typer.Context,
 ) -> None:
     """Pass through to `tapdb pg ...`."""
-    resolved_args = list(args or [])
+    resolved_args = ctx.args
     if not resolved_args:
         ccyo_out.error("Missing tapdb pg arguments")
         raise typer.Exit(1)
     _run_tapdb(ZebraDaySettings.from_context(), ["pg", *resolved_args])
 
 
-@tapdb_app.command("aurora")
 def aurora_passthrough(
-    args: list[str] = _PASSTHROUGH_ARGS,
+    ctx: typer.Context,
 ) -> None:
     """Pass through to `tapdb aurora ...`."""
-    resolved_args = list(args or [])
+    resolved_args = ctx.args
     if not resolved_args:
         ccyo_out.error("Missing tapdb aurora arguments")
         raise typer.Exit(1)
