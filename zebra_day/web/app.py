@@ -127,14 +127,21 @@ def create_app(
 
     @asynccontextmanager
     async def _lifespan(app: FastAPI):
-        if not hasattr(app.state, "zebra_day") or app.state.zebra_day is None:
-            app.state.zebra_day = client or ZebraDayClient(resolved_settings)
-        _log.info(
-            "zebra_day web server starting at %s:%s",
-            app.state.local_ip,
-            resolved_settings.port,
-        )
-        yield
+        embedded = app.state.tapdb_gui
+        async with embedded.router.lifespan_context(embedded):
+            service = ZebraDayClient(resolved_settings) if client is None else client
+            app.state.zebra_day = service
+            try:
+                _log.info(
+                    "zebra_day web server starting at %s:%s",
+                    app.state.local_ip,
+                    resolved_settings.port,
+                )
+                yield
+            finally:
+                if client is None:
+                    service.close()
+                del app.state.zebra_day
 
     app = FastAPI(
         title="zebra_day",

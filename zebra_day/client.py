@@ -268,6 +268,9 @@ class TapDBFleetRepository(RecoveryRepository):
         )
         self._generic_instance = _tapdb_import("daylily_tapdb.models.instance").generic_instance
 
+    def close(self) -> None:
+        self._connection.close()
+
     def _build_connection(self):
         tapdb_mod = _tapdb_import("daylily_tapdb")
         db_config_mod = _tapdb_import("daylily_tapdb.cli.db_config")
@@ -312,6 +315,9 @@ class TapDBFleetRepository(RecoveryRepository):
             engine_type=connection_engine_type,
             region=region,
             iam_auth=iam_auth,
+            aws_profile=cfg.get("aws_profile") or None,
+            sslrootcert=cfg.get("sslrootcert") or None,
+            server_port=int(cfg["server_port"]) if "server_port" in cfg else None,
             secret_arn=str(cfg.get("secret_arn") or "").strip() or None,
             domain_code=self.settings.tapdb_domain_code,
             owner_repo_name=self.settings.tapdb_owner_repo_name,
@@ -745,7 +751,13 @@ class ZebraDayClient(PrinterRecovery):
         repository: FleetRepository | None = None,
     ) -> None:
         self.settings = settings or ZebraDaySettings.from_context()
-        self.repository = repository or TapDBFleetRepository(self.settings)
+        self._owned_repository = TapDBFleetRepository(self.settings) if repository is None else None
+        self.repository = repository if repository is not None else self._owned_repository
+
+    def close(self) -> None:
+        """Release the engine created for this client. Injected repositories stay caller-owned."""
+        if self._owned_repository is not None:
+            self._owned_repository.close()
 
     @classmethod
     def from_context(

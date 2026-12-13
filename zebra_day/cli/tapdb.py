@@ -27,7 +27,9 @@ def _require_absolute_path(value: str, *, label: str) -> Path:
     return path
 
 
-def _run_tapdb(settings: ZebraDaySettings, args: list[str]) -> None:
+def _run_tapdb(
+    settings: ZebraDaySettings, args: list[str], *, initializing: bool = False,
+) -> None:
     tapdb_config_path = _require_absolute_path(
         str(settings.tapdb_config_path),
         label="tapdb_config_path",
@@ -47,14 +49,17 @@ def _run_tapdb(settings: ZebraDaySettings, args: list[str]) -> None:
     env["TAPDB_DOMAIN_CODE"] = str(settings.tapdb_domain_code)
     env["TAPDB_DOMAIN_REGISTRY_PATH"] = str(domain_registry_path)
     env["TAPDB_PREFIX_REGISTRY_PATH"] = str(prefix_registry_path)
+    namespace = [
+        "--client-id", settings.tapdb_client_id,
+        "--database-name", settings.tapdb_database_name,
+    ]
     attribution = get_context().invocation.get("attribution")
     result = subprocess.run(
         [
             "tapdb",
             "--config",
             str(tapdb_config_path),
-            "--client-id", settings.tapdb_client_id,
-            "--database-name", settings.tapdb_database_name,
+            *([] if initializing else namespace),
             *(["--attribution", str(attribution)] if attribution else []),
             *args,
         ],
@@ -64,101 +69,40 @@ def _run_tapdb(settings: ZebraDaySettings, args: list[str]) -> None:
         raise typer.Exit(result.returncode)
 
 
-def _ensure_local_tapdb_namespace_config(settings: ZebraDaySettings) -> None:
-    tapdb_config_path = _require_absolute_path(
-        str(settings.tapdb_config_path),
-        label="tapdb_config_path",
-    )
-    domain_registry_path = _require_absolute_path(
-        str(settings.tapdb_domain_registry_path),
-        label="tapdb_domain_registry_path",
-    )
-    prefix_registry_path = _require_absolute_path(
-        str(settings.tapdb_prefix_ownership_registry_path),
-        label="tapdb_prefix_ownership_registry_path",
-    )
-    tapdb_config_path.parent.mkdir(parents=True, exist_ok=True)
-    env = os.environ.copy()
-    env["MERIDIAN_DOMAIN_CODE"] = str(settings.tapdb_domain_code)
-    env["TAPDB_OWNER_REPO"] = str(settings.tapdb_owner_repo_name)
-    env["TAPDB_DOMAIN_CODE"] = str(settings.tapdb_domain_code)
-    env["TAPDB_DOMAIN_REGISTRY_PATH"] = str(domain_registry_path)
-    env["TAPDB_PREFIX_REGISTRY_PATH"] = str(prefix_registry_path)
-    init_result = subprocess.run(
-        [
-            "tapdb",
-            "--config",
-            str(tapdb_config_path),
-            "db-config",
-            "init",
-            "--client-id",
-            str(settings.tapdb_client_id),
-            "--database-name",
-            str(settings.tapdb_database_name),
-            "--schema-name",
-            str(settings.tapdb_schema_name),
-            "--owner-repo-name",
-            str(settings.tapdb_owner_repo_name),
-            "--domain-code",
-            str(settings.tapdb_domain_code),
-            "--domain-registry-path",
-            str(domain_registry_path),
-            "--prefix-ownership-registry-path",
-            str(prefix_registry_path),
-            "--engine-type",
-            "local",
-            "--host",
-            "localhost",
-            "--port",
-            str(settings.tapdb_local_db_port),
-            "--ui-port",
-            str(settings.tapdb_local_ui_port),
-            "--user",
-            "postgres",
-            "--database",
-            str(settings.tapdb_physical_database),
-        ],
-        env=env,
-    )
-    if init_result.returncode:
-        raise typer.Exit(init_result.returncode)
-
-    update_result = subprocess.run(
-        [
-            "tapdb",
-            "--config",
-            str(tapdb_config_path),
-            "--client-id",
-            str(settings.tapdb_client_id),
-            "--database-name",
-            str(settings.tapdb_database_name),
-            "db-config",
-            "update",
-            "--owner-repo-name",
-            str(settings.tapdb_owner_repo_name),
-            "--domain-code",
-            str(settings.tapdb_domain_code),
-            "--domain-registry-path",
-            str(domain_registry_path),
-            "--prefix-ownership-registry-path",
-            str(prefix_registry_path),
-            "--engine-type",
-            "local",
-            "--host",
-            "localhost",
-            "--port",
-            str(settings.tapdb_local_db_port),
-            "--ui-port",
-            str(settings.tapdb_local_ui_port),
-            "--database",
-            str(settings.tapdb_physical_database),
-            "--schema-name",
-            str(settings.tapdb_schema_name),
-        ],
-        env=env,
-    )
-    if update_result.returncode:
-        raise typer.Exit(update_result.returncode)
+def init_local(
+    issuance_profile_json: str = typer.Option(..., "--issuance-profile-json"),
+    runtime_user: str = typer.Option(..., "--runtime-user"),
+    operator_user: str = typer.Option(..., "--operator-user"),
+    tenant_id: str = typer.Option(..., "--tenant-id", help="Fixed tenant UUID or empty for global-only"),
+    allow_global_claims: bool = typer.Option(..., "--allow-global-claims/--no-allow-global-claims"),
+    governance_authorization_json: str | None = typer.Option(None, "--governance-authorization-json"),
+) -> None:
+    """Initialize a new local target using TapDB's explicit issuance and access policy."""
+    settings = ZebraDaySettings.from_context()
+    settings.tapdb_config_path.parent.mkdir(parents=True, exist_ok=True)
+    args = [
+        "db-config", "init",
+        "--client-id", settings.tapdb_client_id,
+        "--database-name", settings.tapdb_database_name,
+        "--schema-name", settings.tapdb_schema_name,
+        "--owner-repo-name", settings.tapdb_owner_repo_name,
+        "--domain-code", settings.tapdb_domain_code,
+        "--domain-registry-path", str(settings.tapdb_domain_registry_path),
+        "--prefix-ownership-registry-path", str(settings.tapdb_prefix_ownership_registry_path),
+        "--issuance-profile-json", issuance_profile_json,
+        "--engine-type", "local",
+        "--host", "localhost",
+        "--port", str(settings.tapdb_local_db_port),
+        "--ui-port", str(settings.tapdb_local_ui_port),
+        "--user", runtime_user,
+        "--operator-user", operator_user,
+        "--tenant-id", tenant_id,
+        "--allow-global-claims" if allow_global_claims else "--no-allow-global-claims",
+        "--database", settings.tapdb_physical_database,
+    ]
+    if governance_authorization_json is not None:
+        args.extend(["--governance-authorization-json", governance_authorization_json])
+    _run_tapdb(settings, args, initializing=True)
 
 
 def bootstrap_local(
@@ -169,7 +113,11 @@ def bootstrap_local(
     if no_gui:
         args.append("--no-gui")
     settings = ZebraDaySettings.from_context()
-    _ensure_local_tapdb_namespace_config(settings)
+    if not settings.tapdb_config_path.is_file():
+        raise typer.BadParameter(
+            f"Missing TapDB target {settings.tapdb_config_path}. "
+            "Use 'zday tapdb init-local' for a new local target."
+        )
     _run_tapdb(settings, args)
 
 
@@ -218,6 +166,11 @@ def aurora_passthrough(
 def register(registry: CommandRegistry, spec: CliSpec) -> None:
     _ = spec
     registry.add_group("tapdb", help_text="TapDB lifecycle wrappers")
+    registry.add_command(
+        "tapdb", "init-local", init_local,
+        help_text="Create a new local TapDB target from the selected service configuration.",
+        policy=REQUIRED_MUTATING,
+    )
     register_group_commands(
         registry,
         "tapdb/bootstrap",

@@ -22,6 +22,27 @@ zday info
 
 `ZEBRA_SOURCE` and `SERVICE_YAML` are absolute paths supplied by the deployment owner. The GUI administrator and CLI operator can compare the installed package, build tag and commit, configured port, TapDB namespace, schema, authentication mode and installed dependency versions. The build tag is supplied at build or deployment time. Package pins describe the application’s declared requirements.
 
+## TapDB 15 ownership and upgrade
+
+A package upgrade leaves the database, assignment registry and printer identifiers alone. Existing installations use the [TapDB 15 operator procedure](https://github.com/Daylily-Informatics/daylily-tapdb/blob/15.0.0/docs/upgrading-to-15.md) under their own migration approvals. Keep the original tenant policy, historical identifiers and issuance profile. An issuance transition needs its own TapDB review and receipt. Pass the exact printer EUID as issued, including when a device reports it in P2. Neither a site prefix nor a printer address grants access.
+
+For an existing target, point the Zebra YAML at the operator-provided TapDB configuration. The runtime uses the selected credential policy, CA file and database signing port for Aurora. The web process releases its fleet and embedded TapDB connections on shutdown.
+
+### New local database only
+
+Use `zday tapdb init-local` once to create a new local TapDB configuration. The local operator supplies the approved profile, runtime and operator accounts, tenant and global claim policy. The example assumes a tenant-scoped runtime without global claims and local PostgreSQL authentication. Supply `--governance-authorization-json` when required by the registry. For other credential models, use the native TapDB configuration command. Local bootstrap consumes that file without rewriting it.
+
+```bash
+zday --attribution "$ACTOR_FILE" tapdb init-local \
+  --issuance-profile-json "$ISSUANCE_PROFILE" \
+  --runtime-user "$RUNTIME_USER" --operator-user "$OPERATOR_USER" \
+  --tenant-id "$TENANT_ID" --no-allow-global-claims
+zday --attribution "$ACTOR_FILE" tapdb bootstrap local --no-gui
+zday --attribution "$ACTOR_FILE" tapdb prepare-templates
+```
+
+Use the operator's real values for the variables above. `ACTOR_FILE` names an absolute path to the attribution file and `ISSUANCE_PROFILE` contains the approved JSON object. Provision a simulator independently. Keep its database and credentials separate from the live fleet.
+
 ## Existing integrations
 
 | Action | Version 11 behavior |

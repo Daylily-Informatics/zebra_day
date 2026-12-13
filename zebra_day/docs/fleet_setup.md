@@ -17,7 +17,7 @@ flowchart LR
 
 ## Provision the registry and scope
 
-Use the release checkout's existing `zday tapdb prepare-templates` operation for each dedicated database with its own approved configuration and attribution. The package's fleet records require the matching TapDB template pack. Keep the existing domain, tenant controls and issuance registry. Load the same pack in the simulation deployment. No application startup action creates, resets or deletes databases.
+Follow [TapDB 15 ownership and upgrade](upgrade_11.md#tapdb-15-ownership-and-upgrade) first. Use the installed `zday tapdb prepare-templates` operation for each dedicated database with its own approved configuration and attribution. The package's fleet records require the matching TapDB template pack. Keep the existing domain, tenant controls and issuance registry. Load the same pack in the simulation deployment. No application startup action creates, resets or deletes databases.
 
 Add a `fleet` section to the service YAML used by the web service, CLI and collector. The following is illustrative. Use actual organization and site identifiers, authorized addresses and stable identity claims supplied by the deployment owner.
 
