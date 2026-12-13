@@ -130,7 +130,7 @@ def deployment_details(settings: ZebraDaySettings, git: dict[str, str]) -> list[
             "Configured" if settings.fleet and settings.fleet.simulator_socket else "Absent",
         ),
     ]
-    for package in ("daylily-tapdb", "cli-core-yo", "daylily-auth-cognito"):
+    for package in ("daylily-tapdb", "cli-core-yo", "meridian-euid", "daylily-auth-cognito"):
         rows.append(
             (
                 package,

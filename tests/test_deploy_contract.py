@@ -80,8 +80,9 @@ def test_pyproject_owns_python_dependencies_and_console_scripts() -> None:
     assert "zday" in scripts
     assert scripts["zday"] == "zebra_day.cli:main"
     assert "optional-dependencies" not in pyproject["project"]
-    assert "cli-core-yo==3.0.0" in dependencies
-    assert "daylily-auth-cognito[cli,web]==3.0.0" in dependencies
+    assert "cli-core-yo==3.0.2" in dependencies
+    assert "meridian-euid==2.0.2" in dependencies
+    assert "daylily-auth-cognito[web,cli]==3.1.1" in dependencies
     assert "daylily-tapdb==15.0.0" in dependencies
     assert "boto3>=1.26.0" in dependencies
     assert "awscli" in dependencies
