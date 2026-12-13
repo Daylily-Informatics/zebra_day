@@ -142,13 +142,16 @@ def dots(value: str | None) -> int | None:
     return int(match[1]) if match else None
 
 
-def observed(ip: str, serial: str, timeout: float, *, network: bool = False) -> dict[str, Any]:
+def observed(ip: str, serial: str, timeout: float, *, network: bool = False, expected_marker=None) -> dict[str, Any]:
     from zebra_day.cmd_mgr import ZebraPrinter
 
     with connection(ip, timeout) as channel:
         host = host_identity(query(channel, "~HI"))
         fields, physical_serial = configuration_and_serial(channel)
         identity = verified_identity(host, physical_serial, serial)
+        if expected_marker:
+            from zebra_day.device_metadata import require_matching_marker
+            require_matching_marker(channel, expected_marker)
     status = ZebraPrinter(ip).get_host_status(timeout=timeout) or {}
     length = dots(fields.get("length"))
     density = identity["dots_per_mm"]
@@ -163,7 +166,9 @@ def observed(ip: str, serial: str, timeout: float, *, network: bool = False) -> 
         "remaining_labels": None,
     }
     result = {"observed_at": datetime.now(timezone.utc).isoformat(), "identity": identity,
-              "media": media, "report_fields": fields}
+              "media": media, "report_fields": fields,
+              "faults": {key: status.get(key) for key in
+                         ("paper_out", "ribbon_out", "paused", "head_up", "buffer_full")}}
     if network:
         interfaces = {}
         for name, setting in (("wired", "internal_wired.mac_addr"), ("wireless", "wlan.mac_addr")):

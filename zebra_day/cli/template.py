@@ -35,7 +35,8 @@ def _read_template_source(content: str) -> str:
 def list_templates() -> None:
     """List available ZPL templates."""
     client = ZebraDayClient.from_context()
-    names = client.list_templates()
+    with cli_attribution_scope():
+        names = client.list_templates()
     if get_context().json_mode:
         ccyo_out.emit_json(names)
         return
@@ -50,7 +51,8 @@ def list_templates() -> None:
 def show(template_name: str = typer.Argument(..., help="Template name")) -> None:
     """Print the raw ZPL for one template."""
     client = ZebraDayClient.from_context()
-    template = client.get_template(template_name)
+    with cli_attribution_scope():
+        template = client.get_template(template_name)
     if template is None:
         ccyo_out.error(f"Template not found: {template_name}")
         raise typer.Exit(1)
@@ -106,11 +108,38 @@ def preview(
 ) -> None:
     """Render a preview for one template."""
     client = ZebraDayClient.from_context()
-    _zpl_string, png_url = client.render_label(template=template_name, uid_barcode=uid_barcode)
+    with cli_attribution_scope():
+        _zpl_string, png_url = client.render_label(template=template_name, uid_barcode=uid_barcode)
     if get_context().json_mode:
         ccyo_out.emit_json({"template_name": template_name, "png_url": png_url})
         return
     ccyo_out.success(f"Rendered preview: {png_url}")
+
+
+@template_app.command("activate")
+def activate(edition: str, lab: str = typer.Option(..., "--lab")) -> None:
+    """Activate a saved edition in this lab only."""
+    from zebra_day.label_library import activate_version
+    with cli_attribution_scope():
+        receipt = activate_version(ZebraDayClient.from_context(), lab, edition)
+    if get_context().json_mode:
+        ccyo_out.emit_json(receipt)
+    else:
+        ccyo_out.success(f"Activated {edition} in {lab}")
+
+
+@template_app.command("library")
+def library(lab: str = typer.Option(..., "--lab")) -> None:
+    """Show shared designs and this lab's activated versions."""
+    from zebra_day.label_library import library as versions
+    with cli_attribution_scope():
+        rows = versions(ZebraDayClient.from_context(), lab)
+    if get_context().json_mode:
+        ccyo_out.emit_json(rows)
+    else:
+        for row in rows:
+            ccyo_out.bullet(f"{row['name']} · active {row['active']} · " +
+                            ", ".join(v["id"] for v in row["versions"]))
 
 
 def register(registry: CommandRegistry, spec: CliSpec) -> None:
@@ -120,6 +149,8 @@ def register(registry: CommandRegistry, spec: CliSpec) -> None:
         "template",
         "Template operations",
         [
+            ("activate", activate, REQUIRED_MUTATING),
+            ("library", library, REQUIRED_JSON),
             ("list", list_templates, REQUIRED_JSON),
             ("show", show, REQUIRED_JSON),
             ("save", save, REQUIRED_MUTATING),

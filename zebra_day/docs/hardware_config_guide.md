@@ -6,12 +6,12 @@ Zebra Day sends Zebra Programming Language (ZPL) to a network printer on TCP por
 
 1. Configure the printer's network interface using the procedure for its model. Give it a stable address through an administrator-managed DHCP reservation or static address. The printer must regain an address that the service can route to. In the same lab a native serial match can move the registered device to a free address and retain its printer ID.
 2. Identify the process doing the sending. Hosted jobs need connectivity from Zebra Day. The SDK's direct `print_label` method needs connectivity from the calling computer. The [operations guide](hosted_operations.md) describes the private route used by a hosted deployment.
-3. Create or open the lab and use its **Discovery** form. ZPL identification on port 9100 is sufficient for the hosted workflow. An optional HTTP probe can add a responding web endpoint as a draft even when its printer identity is unverified. Leave the HTTP port empty for ZPL-only discovery.
+3. Open **Discovery → Live network** for the configured lab and scan its authorized addresses. A new ZPL response with a verified serial can create a draft. An HTTP response alone stays in review. A conflicting P2 or reused address also needs review.
 4. Match the resulting device address, model and serial (when reported) to the physical printer before assigning a display name, location and default label profile. Open the printer and select **Save current configuration** after it is working. Print its network recovery card and keep it beside the chassis.
 
 ## What the printer knows when labels are loaded
 
-Load the blank labels, position the guides and sensor, and close the printhead. A repeat supply needs no barcode, SKU entry or software action. Opening a printer in the fleet GUI reads it. A new Zebra Day print request also reads an identified printer before dispatch. TapDB keeps the last completed observation with its UTC timestamp. An idle printer does not push a lid-close event to the service.
+Load the blank labels, position the guides and sensor, and close the printhead. A repeat supply needs no barcode, SKU entry or software action. Opening a printer shows its saved observation. Choose **Refresh status** to request a new reading, or configure periodic readings for that printer. A new Zebra Day print request also reads an identified printer before dispatch. TapDB keeps the last completed observation with its UTC timestamp. An idle printer does not push a lid-close event to the service.
 
 | What Zebra Day shows | What the value means |
 | --- | --- |

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import socket
 from uuid import UUID
 from typing import TYPE_CHECKING, Any, cast
 
@@ -26,12 +25,6 @@ if TYPE_CHECKING:
 printer_app = typer.Typer(help="TapDB-backed printer fleet commands")
 
 
-def _local_ip_stub() -> str:
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-        probe.connect(("8.8.8.8", 80))
-        return ".".join(probe.getsockname()[0].split(".")[:-1])
-
-
 def _public_printer_payload(printer) -> dict[str, Any]:
     payload = cast(dict[str, Any], printer.to_payload())
     payload["printer_euid"] = payload.pop("euid", "")
@@ -50,7 +43,9 @@ def list_printers(
     """List tracked printers, optionally with live status."""
     client = ZebraDayClient.from_context()
     rows: list[dict[str, Any]] = []
-    for printer in client.list_printers(lab):
+    with cli_attribution_scope():
+        printers = client.list_printers(lab)
+    for printer in printers:
         if serial and printer.serial.casefold() != serial.strip().casefold():
             continue
         if model and model.strip().casefold() not in printer.model.casefold():
@@ -92,7 +87,7 @@ def list_printers(
 
 @printer_app.command("scan")
 def scan(
-    lab: str = typer.Option("default", "--lab", help="Lab to assign discovered printers to"),
+    lab: str = typer.Option(..., "--lab", help="Lab to assign discovered printers to"),
     ip_stub: str | None = typer.Option(
         None,
         "--ip-stub",
@@ -106,13 +101,22 @@ def scan(
 ) -> None:
     """Discover reachable Zebra printers on the local network."""
     client = ZebraDayClient.from_context()
-    resolved_ip_stub = ip_stub or _local_ip_stub()
+    from zebra_day.discovery import scan as site_scan
+    from zebra_day.fleet_access import policy
     with cli_attribution_scope():
-        found = client.discover_printers(
-            ip_stub=resolved_ip_stub,
-            lab=lab,
-            scan_http_port=scan_http_port,
-        )
+        access = policy(client)
+        scope = access.require(lab, "manage")
+        if ip_stub:
+            found = client.discover_printers(ip_stub=ip_stub, lab=lab, scan_http_port=scan_http_port)
+        else:
+            if not scope.discovery:
+                raise ValueError("No addresses configured for this site")
+            if scan_http_port and scan_http_port != scope.http_port:
+                raise ValueError("Use the configured site HTTP port")
+            result = site_scan(client, lab, [str(ip) for ip in scope.discovery],
+                               scope=access.organization(lab), http_port=scope.http_port)
+            _show(result)
+            return
     payload = [_public_printer_payload(printer) for printer in found]
     if get_context().json_mode:
         ccyo_out.emit_json(payload)
@@ -166,7 +170,11 @@ def capture(printer_euid: str, lab: str = typer.Option(..., "--lab")) -> None:
 @printer_app.command("configurations")
 def configurations(printer_euid: str, lab: str = typer.Option(..., "--lab")) -> None:
     """List saved configurations linked to this printer."""
-    _show(ZebraDayClient.from_context().repository.configurations(lab, printer_euid))
+    from zebra_day.fleet_access import policy
+    with cli_attribution_scope():
+        client = ZebraDayClient.from_context()
+        policy(client).require(lab, "manage")
+        _show(client.repository.configurations(lab, printer_euid))
 
 
 @printer_app.command("compare")
@@ -199,6 +207,20 @@ def calibrate(printer_euid: str, lab: str = typer.Option(..., "--lab"),
     _control(lab, printer_euid, "calibrate", request_id)
 
 
+@printer_app.command("collect")
+def collect(wake_seconds: int | None = typer.Option(None, "--wake-seconds", min=1)) -> None:
+    """Collect once, or run the foreground collector at the supplied cadence."""
+    from time import sleep
+    from zebra_day.monitoring import collect as run
+    client = ZebraDayClient.from_context()
+    while True:
+        with cli_attribution_scope():
+            _show(run(client))
+        if wake_seconds is None:
+            break
+        sleep(wake_seconds)
+
+
 def register(registry: CommandRegistry, spec: CliSpec) -> None:
     _ = spec
     register_group_commands(
@@ -206,6 +228,7 @@ def register(registry: CommandRegistry, spec: CliSpec) -> None:
         "printer",
         "Printer fleet operations",
         [
+            ("collect", collect, REQUIRED_MUTATING_JSON),
             ("list", list_printers, REQUIRED_JSON),
             ("scan", scan, REQUIRED_MUTATING_JSON),
             ("sync", sync, REQUIRED_MUTATING_JSON),

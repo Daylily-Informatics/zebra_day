@@ -1,0 +1,92 @@
+"""Explicit deployment grants. The lab selection is never an authorization decision."""
+from __future__ import annotations
+
+from ipaddress import IPv4Address, IPv4Network
+from typing import Literal
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+Permission = Literal["view", "print", "design", "share", "activate", "manage", "simulate",
+                     "raw", "observe", "migrate", "collect"]
+
+
+class Lab(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    organization: str = Field(min_length=1)
+    site: str = Field(min_length=1)
+    grants: dict[str, set[Permission]]
+    discovery: list[IPv4Address]
+    http_port: int | None = Field(None, ge=1, le=65535)
+    library: Literal["existing", "versioned"]
+
+
+class SiteRate(BaseModel):
+    updates: int = Field(gt=0)
+    period_seconds: int = Field(gt=0)
+    manual_stale_seconds: int | None = Field(None, gt=0)
+    stale_seconds: int | None = Field(None, gt=0)
+
+
+class Fleet(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    labs: dict[str, Lab]
+    rates: dict[str, SiteRate]
+    simulator_socket: str | None = None
+
+    @model_validator(mode="after")
+    def valid_sites(self):
+        import re
+        if len({lab.organization for lab in self.labs.values() if lab.library == "existing"}) > 1:
+            raise ValueError("The original template catalogue may belong to only one organization")
+        if len({lab.site for lab in self.labs.values()}) != len(
+                {(lab.site, lab.organization) for lab in self.labs.values()}):
+            raise ValueError("A site code may identify only one organization")
+        for code, lab in self.labs.items():
+            if not re.fullmatch(r"[a-zA-Z0-9_-]+", code):
+                raise ValueError("Lab codes must be URL safe")
+            if lab.site not in self.rates:
+                raise ValueError(f"Configure monitoring rates for site {lab.site}")
+            if any(ip.is_loopback or ip.is_unspecified or ip.is_multicast for ip in lab.discovery):
+                raise ValueError("Invalid address in live discovery targets")
+            if len(set(lab.discovery)) != len(lab.discovery):
+                raise ValueError("Duplicate discovery address")
+        if self.simulator_socket and not self.simulator_socket.startswith("/"):
+            raise ValueError("An absolute simulator socket path is required")
+        return self
+
+
+class Access:
+    def __init__(self, settings, actor):
+        self.fleet = settings.fleet
+        self.actor = actor
+        self.key = f"{actor.actor_issuer}|{actor.actor_subject}" if actor else None
+
+    def allows(self, code, permission):
+        lab = self.fleet.labs.get(code) if self.fleet else None
+        return bool(lab and self.key and permission in lab.grants.get(self.key, ()))
+
+    def require(self, code, permission):
+        if not self.fleet:
+            raise PermissionError("Configure fleet labs, explicit grants and site rates before use")
+        if not self.allows(code, permission):
+            raise PermissionError(f"This identity lacks {permission} permission in the selected lab")
+        return self.fleet.labs[code]
+
+    def visible(self, permission="view"):
+        if not self.fleet:
+            return []
+        return [lab for lab in self.fleet.labs if self.allows(lab, permission)]
+
+    def organization(self, code):
+        org = self.fleet.labs[code].organization
+        return [k for k, lab in self.fleet.labs.items() if lab.organization == org]
+
+    def check_range(self, code, stub, port):
+        lab = self.require(code, "manage")
+        if (port and lab.http_port != port) or not set(IPv4Network(f"{stub}.0/24").hosts()).issubset(
+                lab.discovery):
+            raise PermissionError("Select the site's configured targets in Discovery")
+
+
+def policy(client):
+    from zebra_day.client import _write_attribution
+    return Access(client.settings, _write_attribution.get())

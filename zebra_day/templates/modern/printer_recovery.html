@@ -213,6 +213,10 @@ byId('identity-form').addEventListener('submit', async event => {
 async function observe() {
   const value = await api('/media', post);
   showMedia(value.media, value.identity, value.observed_at);
+  if (value.update && value.update.state !== 'updated') {
+    byId('when').textContent += ' · ' + value.update.state + (value.update.next ?
+      ' · eligible ' + new Date(value.update.next).toLocaleString() : '');
+  }
 }
 async function saved() {
   const list = await api('/configurations');
@@ -274,7 +278,6 @@ for (const [id, fn] of Object.entries({refresh:observe, capture, compare,
   byId(id).addEventListener('click', run(fn));
 }
 showMedia(previous, hardware, previous.observed_at);
-run(observe)();
 run(saved)();
 </script>
 {% endblock %}

@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from zebra_day import hardware, paths as xdg
+from zebra_day.fleet_access import policy
 from zebra_day.client import PrinterRecord
 from zebra_day.private_labels import SquareLabel, download, raster_zpl, square_image
 
@@ -153,7 +154,18 @@ class PrintRequest(BaseModel):
     alt_d: str = ""
     alt_e: str = ""
     alt_f: str = ""
+    preview: dict | None = None
+    values: dict[str, str] = Field(default_factory=dict)
     copies: int = Field(1, ge=1, le=100)
+
+
+    def inputs(self):
+        reserved = {"lab", "request_id", "printer_euid", "label_zpl_style", "zpl_content",
+                    "copies", "private_label_key", "media_observed", "template", "client_ip", "preview", "self"}
+        if reserved.intersection(self.values):
+            raise ValueError("Reserved print field")
+        return {**{k: getattr(self, k) for k in ("uid_barcode", "alt_a", "alt_b", "alt_c",
+                                               "alt_d", "alt_e", "alt_f")}, **self.values}
 
 
 class PrintResponse(BaseModel):
@@ -167,6 +179,7 @@ class PrintResponse(BaseModel):
 
 
 class ResolvePrintResponse(BaseModel):
+    version: dict | None = None
     lab: str
     printer_euid: str
     printer_ip: str
@@ -377,11 +390,16 @@ def write_device_metadata(request: Request, lab: str, printer_euid: str, body: D
 
 @router.post("/labs/{lab}/printers/{printer_euid}/media")
 def observe_media(request: Request, lab: str, printer_euid: str):
-    return _device_result(_management(request).observe_printer, lab, printer_euid)
+    from zebra_day.monitoring import refresh, latest
+    service = _management(request)
+    device = _device_result(service._registered_device, lab, printer_euid)
+    result = refresh(service, device)
+    return {**latest(service, device), "update": result, "printer_euid": printer_euid, "lab": lab}
 
 
 @router.get("/labs/{lab}/printers/{printer_euid}/configurations")
 def saved_configurations(request: Request, lab: str, printer_euid: str):
+    policy(_client(request)).require(lab, "manage")
     return _device_result(_management(request).repository.configurations, lab, printer_euid)
 
 
@@ -523,6 +541,8 @@ def private_label_render(fmt: Literal["png", "pdf"], label: SquareLabel):
 
 def _private_print_request(request: Request, body: PrivatePrintRequest) -> PrintRequest:
     client = _client(request)
+    policy(client).require(body.lab, "raw")
+    policy(client).require(body.lab, "print")
     request.state.private_label_key = sha256(body.model_dump_json().encode()).hexdigest()
     retained = client.repository.get_print_job(str(body.request_id))
     if retained and retained["intent"].get("private_label_key") is not None:
@@ -536,7 +556,7 @@ def _private_print_request(request: Request, body: PrivatePrintRequest) -> Print
     native, tracking = None, None
     if retained is None and printer.serial:
         try:
-            current = client.observe_printer(body.lab, body.printer_euid)
+            current = client.observe_printer(body.lab, body.printer_euid, for_print=True)
         except hardware.ChassisConflict as exc:
             raise HTTPException(409, str(exc)) from exc
         except hardware.PrinterUnavailable as exc:
@@ -573,13 +593,7 @@ def resolve_print(request: Request, print_req: PrintRequest) -> ResolvePrintResp
             printer_euid=print_req.printer_euid,
             label_zpl_style=print_req.label_zpl_style,
             zpl_content=print_req.zpl_content,
-            uid_barcode=print_req.uid_barcode,
-            alt_a=print_req.alt_a,
-            alt_b=print_req.alt_b,
-            alt_c=print_req.alt_c,
-            alt_d=print_req.alt_d,
-            alt_e=print_req.alt_e,
-            alt_f=print_req.alt_f,
+            **print_req.inputs(),
             copies=print_req.copies,
         )
     except KeyError as exc:
@@ -589,7 +603,7 @@ def resolve_print(request: Request, print_req: PrintRequest) -> ResolvePrintResp
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return ResolvePrintResponse(
-        lab=str(resolved["lab"]),
+        version=resolved.get("version"), lab=str(resolved["lab"]),
         printer_euid=str(resolved["printer_euid"]),
         printer_ip=str(resolved["printer_ip"]),
         printer=PrinterInfo(**dict(resolved["printer"])),
@@ -617,6 +631,7 @@ def print_job(request: Request, request_id: UUID) -> PrintResponse:
     job = _client(request).repository.get_print_job(str(request_id))
     if job is None:
         raise HTTPException(status_code=404, detail="Print request not found")
+    policy(_client(request)).require(job["lab"], "view")
     return print_response(job, include_content=False)
 
 
@@ -635,17 +650,12 @@ async def print_label(request: Request, print_req: PrintRequest) -> PrintRespons
             printer_euid=print_req.printer_euid,
             label_zpl_style=print_req.label_zpl_style,
             zpl_content=print_req.zpl_content,
-            uid_barcode=print_req.uid_barcode,
-            alt_a=print_req.alt_a,
-            alt_b=print_req.alt_b,
-            alt_c=print_req.alt_c,
-            alt_d=print_req.alt_d,
-            alt_e=print_req.alt_e,
-            alt_f=print_req.alt_f,
+            **print_req.inputs(),
             copies=print_req.copies,
             client_ip=client_ip,
             private_label_key=getattr(request.state, "private_label_key", None),
             media_observed=getattr(request.state, "media_observed", False),
+            preview=print_req.preview,
         )
         return print_response(result)
     except KeyError as exc:

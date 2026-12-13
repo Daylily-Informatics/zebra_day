@@ -50,7 +50,13 @@ with ZebraDayApiClient(os.environ["ZEBRA_URL"], api_key=os.environ["ZEBRA_TOKEN"
 print(receipt["job_id"], receipt["job_euid"], receipt["status"], receipt["success"])
 ```
 
-The equivalent HTTP request is a JSON `POST /api/v1/print` with `Authorization: Bearer <issued token>`. To use a saved label template, supply `label_zpl_style` and any fields that template uses (`uid_barcode`, `alt_a` through `alt_f`). Raw `zpl_content` takes precedence. When the style is omitted, Zebra Day tries the printer's default profile and then its first assigned profile. A template or raw ZPL is required. `copies` defaults to 1 and accepts 1 through 100. Zebra Day sends the supplied format once per copy. If your raw ZPL sets its own print quantity, account for that too.
+The equivalent HTTP request is a JSON `POST /api/v1/print` with `Authorization: Bearer <issued token>`. To use a saved label template, supply `label_zpl_style` and any fields that template uses (`uid_barcode`, `alt_a` through `alt_f`). Raw `zpl_content` takes precedence. When the style is omitted, the printer needs an explicit default profile. One-off ZPL also requires the lab’s raw permission. For versioned designs, supply named inputs in the JSON object `values`. `copies` defaults to 1 and accepts 1 through 100. Zebra Day sends the supplied format once per copy. If your raw ZPL sets its own print quantity, account for that too.
+
+## Lab access and label versions
+
+Use `GET /api/v1/fleet/scope` for the caller’s available labs and grants. Use `GET /api/v1/fleet/{lab}` for registered and shared printers. Choose an active destination. The [fleet setup guide](fleet_setup.md) describes integration grants and the transition from existing templates to private versions.
+
+Use `POST /api/v1/print/resolve` with the intended payload to see the resolved printer, artwork and version. To bind submission to this preview, include the resolve response as `preview` on the print request. If the version, destination, rendered source or copy count changes, resolve again and review the change before submitting.
 
 ## Print receipts and retries
 
@@ -60,15 +66,18 @@ Zebra Day claims the request in TapDB before sending. The returned `job_id` is t
 | --- | --- | --- |
 | `dispatch_pending` | `false` | The claim exists. Its final dispatch outcome has not been recorded. A replay may see this state. |
 | `submitted` | `true` | The service connected on TCP 9100 and completed the socket write for each requested copy. Physical label completion is outside this receipt. |
+| `not_sent` | `false` | The printer identity or printhead check blocked dispatch. Resolve the mismatch before submitting a new job. |
 | `dispatch_unknown` | `false` | A send raised an exception. The printer may have received some or all of a label, or earlier copies in the job. |
 
 HTTP 200 can carry any of these recorded outcomes. Read the JSON `status` and `success` fields. If the response is lost, request `GET /api/v1/print/jobs/{request_id}` with the original UUID. The lookup returns the job outcome and omits rendered label content. Replaying the same UUID and identical intent returns the existing record without another dispatch. A different payload under that UUID gets HTTP 409. A new UUID is a new print instruction.
 
-The GUI uses the same receipt. It generates the request UUID before submitting, keeps it in the print page URL for recovery, and shows **Print submitted** only for a successful `submitted` receipt. Opening the job link performs a read.
+The GUI creates a UUID at preview and shows it with the submission outcome. Open **Jobs** in the selected lab to find the saved receipt. A pending or uncertain request can already have reached the printer.
 
 A 404 on the job lookup means that request UUID was not found. When recovering a submission, keep the original UUID and payload. A 404 on submission can mean the lab/printer or template could not be resolved. HTTP 422 reports request validation errors and HTTP 429 reports the service rate limit.
 
-## Edit a printer or template
+## Edit a printer or existing catalogue template
+
+The mutable template routes in this table are for the existing catalogue. In a versioned lab, use **Labels** to save new editions and activate one for the lab.
 
 Read the specific object, then send back its `record_revision` as `expected_revision`. A conflict (409) requires reading the new revision and deciding how to apply the intended edit.
 

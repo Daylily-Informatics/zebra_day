@@ -811,7 +811,7 @@ class CognitoAuthMiddleware(BaseHTTPMiddleware):
             issuer = "zebra-day"
             subject = "bloom"
             kind = "service"
-        elif mode in {"service_token", "dag_read", "atlas_labels"}:
+        elif mode in {"service_token", "dag_read", "atlas_labels", "fleet_observer"}:
             issuer = "zebra-day"
             subject = mode
             kind = "service"
@@ -877,6 +877,16 @@ class CognitoAuthMiddleware(BaseHTTPMiddleware):
 
         print_hash = os.environ.get("ZEBRA_BLOOM_PRINT_TOKEN_SHA256", "")
         header = request.headers.get("authorization", "")
+        observer = os.environ.get("ZEBRA_FLEET_OBSERVER_SHA256", "")
+        if observer and header.startswith("Bearer ") and hmac.compare_digest(
+                hashlib.sha256(header[7:].encode()).hexdigest(), observer):
+            if request.method != "GET" or request.url.path not in {
+                    "/health", "/obs_services", "/api_health", "/endpoint_health",
+                    "/db_health", "/auth_health", "/my_health"}:
+                return Response(status_code=403)
+            request.state.user = {"service_principal": True, "auth_mode": "fleet_observer"}
+            request.state.auth_mode = "fleet_observer"
+            return await self._continue_authenticated(request, call_next)
         atlas_hash = os.environ.get("ZEBRA_ATLAS_LABEL_TOKEN_SHA256", "")
         if atlas_hash and header.startswith("Bearer ") and hmac.compare_digest(
             hashlib.sha256(header[7:].encode()).hexdigest(), atlas_hash

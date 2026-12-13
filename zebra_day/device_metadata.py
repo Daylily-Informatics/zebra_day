@@ -38,6 +38,17 @@ def _get(channel, key):
             return value[1:-1].decode("ascii")
 
 
+def require_matching_marker(channel, euid):
+    """Unavailable fields cannot prove identity. A conflicting P2 must stop a write."""
+    try:
+        owner = _get(channel, "zebra_euid")
+    except TimeoutError:
+        # This connection cannot be reused after a missing SGD answer.
+        raise hardware.PrinterUnavailable("Printer did not complete its P2 reply")
+    if owner and owner != euid:
+        raise hardware.ChassisConflict("P2 identifies a different printer")
+
+
 def read(printer):
     values = dict.fromkeys(SETTINGS)
     with hardware.connection(printer.ip_address, ZebraPrinter.DEFAULT_TIMEOUT) as channel:

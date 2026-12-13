@@ -55,12 +55,17 @@ def _status() -> None:
     error_text = ""
     try:
         client = ZebraDayClient(settings)
-        status_data["fleet"] = {
-            "labs": client.list_labs(),
-            "printer_count": len(client.list_printers()),
-            "template_count": len(client.list_templates()),
-            "label_profile_count": len(client.list_label_profiles()),
-        }
+        from zebra_day.label_library import library
+        with cli_attribution_scope():
+            labs = client.list_labs()
+            old = any(settings.fleet.labs[lab].library == "existing" for lab in labs)
+            status_data["fleet"] = {
+                "labs": labs,
+                "printer_count": len(client.list_printers()),
+                "template_count": len({r["id"] for code in labs for r in library(client, code)}) +
+                                  (len(client.list_templates()) if old else 0),
+                "label_profile_count": len(client.list_label_profiles()) if old else 0,
+            }
     except Exception as exc:
         error_text = str(exc)
         status_data["fleet"] = {

@@ -112,6 +112,166 @@
         "managed_by": "zebra-day",
         "domain": "printing"
       }
+    },
+    {
+      "name": "zebra_day Printer Grant",
+      "polymorphic_discriminator": "data_template",
+      "category": "fleet",
+      "type": "printer-grant",
+      "subtype": "generic",
+      "version": "1.0",
+      "instance_prefix": "ZGX",
+      "instance_polymorphic_identity": "data_instance",
+      "bstatus": "active",
+      "is_singleton": false,
+      "json_addl": {
+        "managed_by": "zebra-day",
+        "domain": "fleet"
+      }
+    },
+    {
+      "name": "zebra_day Reading",
+      "polymorphic_discriminator": "data_template",
+      "category": "fleet",
+      "type": "reading",
+      "subtype": "generic",
+      "version": "1.0",
+      "instance_prefix": "ZGX",
+      "instance_polymorphic_identity": "data_instance",
+      "bstatus": "active",
+      "is_singleton": false,
+      "json_addl": {
+        "managed_by": "zebra-day",
+        "domain": "fleet"
+      }
+    },
+    {
+      "name": "zebra_day Monitor",
+      "polymorphic_discriminator": "data_template",
+      "category": "fleet",
+      "type": "monitor",
+      "subtype": "generic",
+      "version": "1.0",
+      "instance_prefix": "ZGX",
+      "instance_polymorphic_identity": "data_instance",
+      "bstatus": "active",
+      "is_singleton": false,
+      "json_addl": {
+        "managed_by": "zebra-day",
+        "domain": "fleet"
+      }
+    },
+    {
+      "name": "zebra_day Site Rate",
+      "polymorphic_discriminator": "data_template",
+      "category": "fleet",
+      "type": "site-rate",
+      "subtype": "generic",
+      "version": "1.0",
+      "instance_prefix": "ZGX",
+      "instance_polymorphic_identity": "data_instance",
+      "bstatus": "active",
+      "is_singleton": false,
+      "json_addl": {
+        "managed_by": "zebra-day",
+        "domain": "fleet"
+      }
+    },
+    {
+      "name": "zebra_day Design",
+      "polymorphic_discriminator": "data_template",
+      "category": "labels",
+      "type": "design",
+      "subtype": "generic",
+      "version": "1.0",
+      "instance_prefix": "ZGX",
+      "instance_polymorphic_identity": "data_instance",
+      "bstatus": "active",
+      "is_singleton": false,
+      "json_addl": {
+        "managed_by": "zebra-day",
+        "domain": "labels"
+      }
+    },
+    {
+      "name": "zebra_day Edition",
+      "polymorphic_discriminator": "data_template",
+      "category": "labels",
+      "type": "edition",
+      "subtype": "generic",
+      "version": "1.0",
+      "instance_prefix": "ZGX",
+      "instance_polymorphic_identity": "data_instance",
+      "bstatus": "active",
+      "is_singleton": false,
+      "json_addl": {
+        "managed_by": "zebra-day",
+        "domain": "labels"
+      }
+    },
+    {
+      "name": "zebra_day Activation",
+      "polymorphic_discriminator": "data_template",
+      "category": "labels",
+      "type": "activation",
+      "subtype": "generic",
+      "version": "1.0",
+      "instance_prefix": "ZGX",
+      "instance_polymorphic_identity": "data_instance",
+      "bstatus": "active",
+      "is_singleton": false,
+      "json_addl": {
+        "managed_by": "zebra-day",
+        "domain": "labels"
+      }
+    },
+    {
+      "name": "zebra_day Design Grant",
+      "polymorphic_discriminator": "data_template",
+      "category": "labels",
+      "type": "design-grant",
+      "subtype": "generic",
+      "version": "1.0",
+      "instance_prefix": "ZGX",
+      "instance_polymorphic_identity": "data_instance",
+      "bstatus": "active",
+      "is_singleton": false,
+      "json_addl": {
+        "managed_by": "zebra-day",
+        "domain": "labels"
+      }
+    },
+    {
+      "name": "zebra_day Organization",
+      "polymorphic_discriminator": "data_template",
+      "category": "fleet",
+      "type": "organization",
+      "subtype": "generic",
+      "version": "1.0",
+      "instance_prefix": "ZGX",
+      "instance_polymorphic_identity": "data_instance",
+      "bstatus": "active",
+      "is_singleton": false,
+      "json_addl": {
+        "managed_by": "zebra-day",
+        "domain": "fleet"
+      }
+    },
+    {
+      "name": "zebra_day Site",
+      "polymorphic_discriminator": "data_template",
+      "category": "fleet",
+      "type": "site",
+      "subtype": "generic",
+      "version": "1.0",
+      "instance_prefix": "ZGX",
+      "instance_polymorphic_identity": "data_instance",
+      "bstatus": "active",
+      "is_singleton": false,
+      "json_addl": {
+        "managed_by": "zebra-day",
+        "domain": "fleet"
+      }
     }
   ]
 }

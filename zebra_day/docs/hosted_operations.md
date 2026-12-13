@@ -1,5 +1,7 @@
 # Running Zebra Day
 
+For 10.3.0, [configure the fleet registry, lab access, simulation and observability](fleet_setup.md) before changing the deployed application. Treat live and simulation credentials as separate deployment inputs.
+
 A hosted print has three dependencies. The caller reaches Zebra Day over HTTPS, Zebra Day reads and writes its fleet and jobs in TapDB, and the process sending ZPL has a network route to the printer. Each dependency answers a different operational question.
 
 ```mermaid

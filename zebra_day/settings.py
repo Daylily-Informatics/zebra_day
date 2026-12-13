@@ -13,6 +13,7 @@ import yaml
 from cli_core_yo.runtime import get_context
 
 from zebra_day import paths as xdg
+from zebra_day.fleet_access import Fleet
 from zebra_day.rbac import normalize_group_role_map
 
 DEFAULT_HOST = "0.0.0.0"
@@ -189,6 +190,11 @@ def validate_settings_yaml(content: str) -> list[str]:
         return ["Root YAML object must be a mapping"]
 
     errors: list[str] = []
+    if "fleet" in config:
+        try:
+            Fleet.model_validate(config["fleet"])
+        except ValueError as error:
+            errors.append(str(error))
     for section in ("service", "authentication", "tapdb"):
         value = config.get(section)
         if not isinstance(value, dict):
@@ -319,6 +325,7 @@ class ZebraDaySettings:
     cognito_group_role_map: dict[str, str]
     default_scan_wait_seconds: float
     default_http_port: int | None
+    fleet: Fleet | None = None
 
     def __post_init__(self) -> None:
         ca_bundle = str(self.external_broker_ca_bundle or "").strip()
@@ -528,6 +535,7 @@ class ZebraDaySettings:
             tapdb_physical_database=physical_database,
             tapdb_local_db_port=local_db_port,
             tapdb_local_ui_port=local_ui_port,
+            fleet=Fleet.model_validate(merged["fleet"]) if "fleet" in merged else None,
             tapdb_config_path=tapdb_config_path,
             tapdb_domain_registry_path=tapdb_domain_registry_path,
             tapdb_prefix_ownership_registry_path=tapdb_prefix_ownership_registry_path,

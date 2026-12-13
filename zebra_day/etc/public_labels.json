@@ -1,0 +1,133 @@
+{
+  "tube-id": {
+    "revision": 1,
+    "license": "GPL-3.0",
+    "art": {
+      "name": "Tube ID",
+      "width": 38.1,
+      "height": 19.05,
+      "mode": "visual",
+      "density": 8,
+      "samples": {
+        "uid_barcode": "SAMPLE42",
+        "alt_a": "Example"
+      },
+      "items": [
+        {
+          "kind": "barcode",
+          "x": 2,
+          "y": 2,
+          "w": 34,
+          "h": 8,
+          "text": "{uid_barcode}"
+        },
+        {
+          "kind": "text",
+          "x": 2,
+          "y": 11,
+          "w": 34,
+          "h": 3,
+          "text": "{uid_barcode}"
+        },
+        {
+          "kind": "text",
+          "x": 2,
+          "y": 15,
+          "w": 34,
+          "h": 2.4,
+          "text": "{alt_a}"
+        }
+      ]
+    }
+  },
+  "sample-qr": {
+    "revision": 1,
+    "license": "GPL-3.0",
+    "art": {
+      "name": "Sample QR",
+      "width": 50.8,
+      "height": 25.4,
+      "mode": "visual",
+      "density": 8,
+      "samples": {
+        "uid_barcode": "SAMPLE42",
+        "alt_a": "Example"
+      },
+      "items": [
+        {
+          "kind": "qr",
+          "x": 2,
+          "y": 2,
+          "w": 19,
+          "h": 19,
+          "text": "{uid_barcode}"
+        },
+        {
+          "kind": "text",
+          "x": 23,
+          "y": 4,
+          "w": 26,
+          "h": 4,
+          "text": "{uid_barcode}"
+        },
+        {
+          "kind": "line",
+          "x": 23,
+          "y": 10,
+          "w": 25,
+          "h": 0.3,
+          "text": ""
+        },
+        {
+          "kind": "text",
+          "x": 23,
+          "y": 13,
+          "w": 25,
+          "h": 3,
+          "text": "{alt_a}"
+        }
+      ]
+    }
+  },
+  "rack-id": {
+    "revision": 1,
+    "license": "GPL-3.0",
+    "art": {
+      "name": "Rack ID",
+      "width": 76.2,
+      "height": 25.4,
+      "mode": "visual",
+      "density": 8,
+      "samples": {
+        "uid_barcode": "SAMPLE42",
+        "alt_a": "Example"
+      },
+      "items": [
+        {
+          "kind": "box",
+          "x": 1,
+          "y": 1,
+          "w": 74,
+          "h": 23,
+          "text": ""
+        },
+        {
+          "kind": "text",
+          "x": 4,
+          "y": 3,
+          "w": 68,
+          "h": 5,
+          "text": "{uid_barcode}"
+        },
+        {
+          "kind": "barcode",
+          "x": 4,
+          "y": 10,
+          "w": 65,
+          "h": 11,
+          "text": "{uid_barcode}"
+        }
+      ]
+    }
+  }
+}
