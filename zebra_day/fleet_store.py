@@ -1,16 +1,27 @@
 """Typed TapDB records, immutable events and native lineage for the fleet workspace."""
+
 from __future__ import annotations
 
-from uuid import uuid4
 from contextlib import contextmanager
-from sqlalchemy import text
+from uuid import uuid4
+
 from daylily_tapdb.models.lineage import generic_instance_lineage as Edge
 from daylily_tapdb.services import object_operations as ops
+from sqlalchemy import text
 
-KINDS = {"printer-grant": "fleet", "reading": "fleet", "monitor": "fleet",
-         "site-rate": "fleet", "design": "labels", "edition": "labels",
-         "activation": "labels", "design-grant": "labels", "organization": "fleet",
-         "site": "fleet", "profile-binding": "labels"}
+KINDS = {
+    "printer-grant": "fleet",
+    "reading": "fleet",
+    "monitor": "fleet",
+    "site-rate": "fleet",
+    "design": "labels",
+    "edition": "labels",
+    "activation": "labels",
+    "design-grant": "labels",
+    "organization": "fleet",
+    "site": "fleet",
+    "profile-binding": "labels",
+}
 
 
 def properties(row):
@@ -18,8 +29,10 @@ def properties(row):
 
 
 def lock(db, name):
-    db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-               {"key": "zebra-day/" + name})
+    db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": "zebra-day/" + name},
+    )
 
 
 class Store:
@@ -30,10 +43,15 @@ class Store:
 
     def rows(self, kind):
         from zebra_day.client import ZEBRA_DAY_TYPE_CATEGORIES
+
         cls = self.model
         category = KINDS[kind] if kind in KINDS else ZEBRA_DAY_TYPE_CATEGORIES[kind]
-        return self.db.query(cls).filter(cls.category == category, cls.type == kind,
-                                         cls.subtype == "generic", cls.is_deleted.is_(False))
+        return self.db.query(cls).filter(
+            cls.category == category,
+            cls.type == kind,
+            cls.subtype == "generic",
+            cls.is_deleted.is_(False),
+        )
 
     def by_name(self, kind, name):
         return self.rows(kind).filter(self.model.name == name).one_or_none()
@@ -52,8 +70,11 @@ class Store:
 
     def create(self, kind, values, *, name=None, parents=()):
         row = self.factory.create_instance(
-            self.db, f"{KINDS[kind]}/{kind}/generic/1.0/",
-            name or f"{kind}/{uuid4().hex}", properties=values)
+            self.db,
+            f"{KINDS[kind]}/{kind}/generic/1.0/",
+            name or f"{kind}/{uuid4().hex}",
+            properties=values,
+        )
         self.db.flush()
         for parent, relation in parents:
             self.link(parent, row, relation)
@@ -64,20 +85,37 @@ class Store:
         self.db.flush()
 
     def children(self, parent, relation, kind):
-        return self.rows(kind).join(Edge, Edge.child_instance_uid == self.model.uid).filter(
-            Edge.parent_instance_uid == parent.uid, Edge.relationship_type == relation,
-            Edge.is_deleted.is_(False))
+        return (
+            self.rows(kind)
+            .join(Edge, Edge.child_instance_uid == self.model.uid)
+            .filter(
+                Edge.parent_instance_uid == parent.uid,
+                Edge.relationship_type == relation,
+                Edge.is_deleted.is_(False),
+            )
+        )
 
     def parents(self, child, relation, kind):
-        return self.rows(kind).join(Edge, Edge.parent_instance_uid == self.model.uid).filter(
-            Edge.child_instance_uid == child.uid, Edge.relationship_type == relation,
-            Edge.is_deleted.is_(False))
+        return (
+            self.rows(kind)
+            .join(Edge, Edge.parent_instance_uid == self.model.uid)
+            .filter(
+                Edge.child_instance_uid == child.uid,
+                Edge.relationship_type == relation,
+                Edge.is_deleted.is_(False),
+            )
+        )
 
     def update(self, row, values):
         data = {**row.json_addl, "properties": values}
-        ops.update_object(self.db, ops.ObjectSelector(uid=row.uid, record_type="instance"),
-                          {"json_addl": data}, actor=self.repo.settings.tapdb_client_id,
-                          dry_run=False, expected_revision=row.record_revision)
+        ops.update_object(
+            self.db,
+            ops.ObjectSelector(uid=row.uid, record_type="instance"),
+            {"json_addl": data},
+            actor=self.repo.settings.tapdb_client_id,
+            dry_run=False,
+            expected_revision=row.record_revision,
+        )
         self.db.flush()
 
     def singleton(self, kind, name, values, parents):
@@ -90,20 +128,28 @@ class Store:
     def grants(self, code, kind):
         grant = kind + "-grant"
         lab = self.lab(code)
-        return {self.parents(r, "grants_access", kind).one().euid for r in
-                self.children(lab, "receives_access", grant) if properties(r)["enabled"]}
+        return {
+            self.parents(r, "grants_access", kind).one().euid
+            for r in self.children(lab, "receives_access", grant)
+            if properties(r)["enabled"]
+        }
 
     def share(self, row, recipient, enabled):
         lab = self.lab(recipient)
         kind = row.type + "-grant"
         name = f"{kind}/{row.uid}/{lab.uid}"
         lock(self.db, name)
-        self.singleton(kind, name, {"enabled": enabled},
-                       [(row, "grants_access"), (lab, "receives_access")])
+        self.singleton(
+            kind, name, {"enabled": enabled}, [(row, "grants_access"), (lab, "receives_access")]
+        )
 
     def bind_home(self, printer, code):
         home = self.lab(code)
-        parent = self.parents(printer, "owns_printer", "lab").filter(Edge.bstatus == "active").one_or_none()
+        parent = (
+            self.parents(printer, "owns_printer", "lab")
+            .filter(Edge.bstatus == "active")
+            .one_or_none()
+        )
         if parent and parent.uid != home.uid:
             raise ValueError("Printer belongs to another home lab")
         if not parent:
@@ -116,8 +162,9 @@ class Store:
             org = self.create("organization", {"code": scope.organization}, name=scope.organization)
         site = self.by_name("site", scope.site)
         if not site:
-            site = self.create("site", {"code": scope.site}, name=scope.site,
-                               parents=[(org, "has_site")])
+            site = self.create(
+                "site", {"code": scope.site}, name=scope.site, parents=[(org, "has_site")]
+            )
         elif self.parents(site, "has_site", "organization").one().uid != org.uid:
             raise ValueError("Site belongs to a different organization")
         lab = self.lab(code)
@@ -152,27 +199,38 @@ def transfer_home(client, source, uid, destination, revision):
             lock(db.db, "discovery/" + code)
         device = client.repository._chassis_row(db.db, source, uid, lock=True)
         current = dict(device.json_addl)
-        if not current.get("serial") or (current.get("device_manifest") or {}).get("identity_review"):
+        if not current.get("serial") or (current.get("device_manifest") or {}).get(
+            "identity_review"
+        ):
             raise ValueError("Resolve the printer identity before transferring it")
         src, dest = db.lab(source), db.lab(destination)
         for row in client.repository._chassis_query(db.db, destination):
             other = row.json_addl
-            if (other["ip_address"] == current["ip_address"] or
-                    other["printer_id"] == current["printer_id"] or
-                    other.get("serial", "").casefold() == current["serial"].casefold()):
+            if (
+                other["ip_address"] == current["ip_address"]
+                or other["printer_id"] == current["printer_id"]
+                or other.get("serial", "").casefold() == current["serial"].casefold()
+            ):
                 raise ValueError("The destination already has this address, key or serial")
         db.bind_scope(source, origin)
         db.bind_scope(destination, target)
-        links = db.db.query(Edge).filter(Edge.child_instance_uid == device.uid,
-                                         Edge.relationship_type == "owns_printer",
-                                         Edge.is_deleted.is_(False))
+        links = db.db.query(Edge).filter(
+            Edge.child_instance_uid == device.uid,
+            Edge.relationship_type == "owns_printer",
+            Edge.is_deleted.is_(False),
+        )
         old = links.filter(Edge.parent_instance_uid == src.uid, Edge.bstatus == "active").one()
         prior = links.filter(Edge.parent_instance_uid == dest.uid).one_or_none()
 
         def set_state(edge, status):
-            ops.update_object(db.db, ops.ObjectSelector(uid=edge.uid, record_type="lineage"),
-                              {"bstatus": status}, actor=access.key, dry_run=False,
-                              expected_revision=edge.record_revision)
+            ops.update_object(
+                db.db,
+                ops.ObjectSelector(uid=edge.uid, record_type="lineage"),
+                {"bstatus": status},
+                actor=access.key,
+                dry_run=False,
+                expected_revision=edge.record_revision,
+            )
 
         # Keep historic ownership edges, configuration history and original job lineage.
         set_state(old, "transferred")
@@ -184,12 +242,24 @@ def transfer_home(client, source, uid, destination, revision):
             if properties(grant)["enabled"]:
                 db.update(grant, {"enabled": False})
         if current["ip_address"] not in {str(ip) for ip in target.discovery}:
-            current["device_manifest"] = {**(current.get("device_manifest") or {}),
-                                          "identity_review": "Rediscover in the new home lab"}
-        current.update(lab=destination, lab_location="", default_label_profile="", label_profiles=[])
-        ops.update_object(db.db, ops.ObjectSelector(uid=device.uid, record_type="instance"),
-                          {"name": _stable_name(destination, current["printer_id"]), "json_addl": current},
-                          actor=access.key, dry_run=False, expected_revision=revision)
-        return {"printer_euid": device.euid, "from_lab": source, "lab": destination,
-                "needs_discovery": bool((current.get("device_manifest") or {}).get("identity_review"))}
-
+            current["device_manifest"] = {
+                **(current.get("device_manifest") or {}),
+                "identity_review": "Rediscover in the new home lab",
+            }
+        current.update(
+            lab=destination, lab_location="", default_label_profile="", label_profiles=[]
+        )
+        ops.update_object(
+            db.db,
+            ops.ObjectSelector(uid=device.uid, record_type="instance"),
+            {"name": _stable_name(destination, current["printer_id"]), "json_addl": current},
+            actor=access.key,
+            dry_run=False,
+            expected_revision=revision,
+        )
+        return {
+            "printer_euid": device.euid,
+            "from_lab": source,
+            "lab": destination,
+            "needs_discovery": bool((current.get("device_manifest") or {}).get("identity_review")),
+        }

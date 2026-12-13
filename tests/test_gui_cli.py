@@ -6,8 +6,8 @@ import yaml
 from typer.testing import CliRunner
 
 import zebra_day.cli as zebra_cli
+from tests.runtime_config import configured_data, select_config
 from zebra_day.cli import gui as gui_module
-from zebra_day.settings import build_default_config_template
 
 runner = CliRunner()
 
@@ -18,7 +18,7 @@ def _set_xdg(monkeypatch, tmp_path, deployment="local") -> None:
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    monkeypatch.setenv("ZEBRA_DAY_DEPLOYMENT_CODE", deployment)
+    select_config(monkeypatch, tmp_path, deployment)
     monkeypatch.setenv("CONDA_DEFAULT_ENV", f"ZEBRA_DAY-{deployment}")
     monkeypatch.setenv("CONDA_PREFIX", str(tmp_path / "conda" / deployment))
 
@@ -26,7 +26,7 @@ def _set_xdg(monkeypatch, tmp_path, deployment="local") -> None:
 def _write_explicit_config(tmp_path, deployment: str = "local") -> None:
     config_path = tmp_path / "config" / "zebra_day" / f"zebra-day-config-{deployment}.yaml"
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    payload = yaml.safe_load(build_default_config_template(deployment))
+    payload = configured_data(tmp_path, deployment)
     payload["tapdb"]["physical_database"] = f"tapdb_{deployment}"
     config_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
 
@@ -66,11 +66,6 @@ def test_gui_start_uses_shared_tls_contract(monkeypatch, tmp_path):
             source="test",
         ),
     )
-    monkeypatch.setattr(
-        gui_module,
-        "shared_dayhoff_certs_dir",
-        lambda deployment_code: cert_dir,
-    )
 
     def fake_popen(cmd, **kwargs):
         calls["cmd"] = cmd
@@ -87,7 +82,19 @@ def test_gui_start_uses_shared_tls_contract(monkeypatch, tmp_path):
 
     result = runner.invoke(
         zebra_cli.app,
-        ["gui", "start", "--background", "--host", "0.0.0.0", "--port", "8118"],
+        [
+            "gui",
+            "start",
+            "--background",
+            "--host",
+            "0.0.0.0",
+            "--port",
+            "8118",
+            "--cert",
+            str(cert_file),
+            "--key",
+            str(key_file),
+        ],
     )
 
     assert result.exit_code == 0
@@ -105,7 +112,7 @@ def test_gui_start_uses_configured_auth_mode_when_auth_option_omitted(monkeypatc
     _set_xdg(monkeypatch, tmp_path, deployment="broker")
     config_path = tmp_path / "config" / "zebra_day" / "zebra-day-config-broker.yaml"
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    payload = yaml.safe_load(build_default_config_template("broker"))
+    payload = configured_data(tmp_path, "broker")
     payload["tapdb"]["physical_database"] = "tapdb_broker"
     payload["authentication"]["mode"] = "external_broker"
     payload["authentication"]["external_broker"].update(

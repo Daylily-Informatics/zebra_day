@@ -1,4 +1,5 @@
 """Operator edits to the three physical Zebra identity settings."""
+
 from __future__ import annotations
 
 import json
@@ -33,7 +34,7 @@ def _get(channel, key):
         if not value.startswith(b'"') or len(value) > 130:
             raise hardware.PrinterUnavailable(f"Invalid response for {SETTINGS[key]}")
         if len(value) >= 2 and value.endswith(b'"'):
-            if not re.fullmatch(rb'[\x20-\x21\x23-\x7e]*', value[1:-1]):
+            if not re.fullmatch(rb"[\x20-\x21\x23-\x7e]*", value[1:-1]):
                 raise hardware.PrinterUnavailable(f"Unreadable response for {SETTINGS[key]}")
             return value[1:-1].decode("ascii")
 
@@ -44,7 +45,7 @@ def require_matching_marker(channel, euid):
         owner = _get(channel, "zebra_euid")
     except TimeoutError:
         # This connection cannot be reused after a missing SGD answer.
-        raise hardware.PrinterUnavailable("Printer did not complete its P2 reply")
+        raise hardware.PrinterUnavailable("Printer did not complete its P2 reply") from None
     if owner and owner != euid:
         raise hardware.ChassisConflict("P2 identifies a different printer")
 
@@ -60,17 +61,27 @@ def read(printer):
                 values[key] = _get(channel, key)
             except TimeoutError:
                 break
-    return {"serial": identity["serial"], "printer_euid": printer.euid, "lab": printer.lab,
-            "fields": values, "observed_at": datetime.now(timezone.utc).isoformat()}
+    return {
+        "serial": identity["serial"],
+        "printer_euid": printer.euid,
+        "lab": printer.lab,
+        "fields": values,
+        "observed_at": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 def _changes(printer, expected, location, aquarium_id, assign_euid):
     updates = {}
     if location is not None:
-        if (not location.strip() or not re.fullmatch(r'[ -~]{1,128}', location)
-                or any(c in location for c in '"\\^~')):
-            raise ValueError("Use 1 to 128 printable ASCII characters without quotes, "
-                             "backslashes, carets or tildes for location")
+        if (
+            not location.strip()
+            or not re.fullmatch(r"[ -~]{1,128}", location)
+            or any(c in location for c in '"\\^~')
+        ):
+            raise ValueError(
+                "Use 1 to 128 printable ASCII characters without quotes, "
+                "backslashes, carets or tildes for location"
+            )
         updates["location"] = location
     if aquarium_id is not None:
         if not re.fullmatch(r"[1-9][0-9]{0,19}", aquarium_id):
@@ -117,7 +128,10 @@ def _json_response(channel, sent):
 def apply(repo, printer, request_id, expected, location, aquarium_id, assign_euid):
     updates = _changes(printer, expected, location, aquarium_id, assign_euid)
     claimed, receipt = repo.claim_control(
-        printer, request_id, "device_metadata", None,
+        printer,
+        request_id,
+        "device_metadata",
+        None,
         metadata={"expected": expected, "requested": updates},
     )
     if not claimed:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from cli_core_yo import ccyo_out
@@ -63,7 +63,9 @@ def save(
     filename: str = typer.Argument(..., help="Template name or filename"),
     content: str = typer.Option(..., "--content", "-c", help="Raw ZPL or path to a .zpl file"),
     expected_revision: int | None = typer.Option(
-        None, "--expected-revision", help="Revision returned by template show --json when replacing."
+        None,
+        "--expected-revision",
+        help="Revision returned by template show --json when replacing.",
     ),
 ) -> None:
     """Create or replace a stored ZPL template."""
@@ -74,7 +76,9 @@ def save(
         raise typer.Exit(1)
     with cli_attribution_scope():
         client.save_template(
-            stem, _read_template_source(content), source="user",
+            stem,
+            _read_template_source(content),
+            source="user",
             expected_revision=expected_revision,
         )
     ccyo_out.success(f"Saved template: {stem}")
@@ -153,6 +157,7 @@ def import_label(
 def activate(edition: str, lab: str = typer.Option(..., "--lab")) -> None:
     """Activate a saved edition in this lab only."""
     from zebra_day.label_library import activate_version
+
     with cli_attribution_scope():
         receipt = activate_version(ZebraDayClient.from_context(), lab, edition)
     if get_context().json_mode:
@@ -164,20 +169,24 @@ def activate(edition: str, lab: str = typer.Option(..., "--lab")) -> None:
 def library(lab: str = typer.Option(..., "--lab")) -> None:
     """Show shared designs and this lab's activated versions."""
     from zebra_day.label_library import library as versions
+
     with cli_attribution_scope():
         rows = versions(ZebraDayClient.from_context(), lab)
     if get_context().json_mode:
         ccyo_out.emit_json(rows)
     else:
         for row in rows:
-            ccyo_out.bullet(f"{row['name']} · active {row['active']} · " +
-                            ", ".join(v["id"] for v in row["versions"]))
+            ccyo_out.bullet(
+                f"{row['name']} · active {row['active']} · "
+                + ", ".join(v["id"] for v in row["versions"])
+            )
 
 
 def migration(lab: str = typer.Option(..., "--lab")) -> None:
     """Report the source revisions, graphics, mapped profiles and defaults for one lab."""
     with cli_attribution_scope():
         from zebra_day.library_migration import inventory
+
         report = inventory(ZebraDayClient.from_context(), lab)
     if get_context().json_mode:
         ccyo_out.emit_json(report)
@@ -188,13 +197,19 @@ def migration(lab: str = typer.Option(..., "--lab")) -> None:
             ccyo_out.bullet(f"{row['printer']} · default {row['default'] or 'Unassigned'}")
 
 
-def import_existing(lab: str = typer.Option(..., "--lab"),
-                    source: Path = typer.Option(..., "--file", exists=True, dir_okay=False)) -> None:
+def import_existing(
+    lab: Annotated[str, typer.Option("--lab")],
+    source: Annotated[Path, typer.Option("--file", exists=True, dir_okay=False)],
+) -> None:
     """Import one reviewed migration JSON document as an inactive private version."""
     from zebra_day.library_migration import ImportSource, import_source
+
     with cli_attribution_scope():
-        result = import_source(ZebraDayClient.from_context(), lab,
-                               ImportSource.model_validate_json(source.read_bytes()))
+        result = import_source(
+            ZebraDayClient.from_context(),
+            lab,
+            ImportSource.model_validate_json(source.read_bytes()),
+        )
     if get_context().json_mode:
         ccyo_out.emit_json(result)
     else:

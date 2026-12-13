@@ -171,7 +171,9 @@ def build_default_config_template(deployment: str | None = None) -> bytes:
 
 def _tapdb_path(tapdb: dict[str, Any], key: str) -> Path:
     value = str(tapdb.get(key) or "").strip()
-    if not value or not Path(value).is_absolute() or value.startswith("/absolute/path/to/"):
+    if not value:
+        raise ValueError(f"tapdb.{key} is required")
+    if not Path(value).is_absolute() or value.startswith("/absolute/path/to/"):
         raise ValueError(f"Set tapdb.{key} to the absolute path for this deployment")
     return Path(value)
 
@@ -233,7 +235,10 @@ def validate_settings_yaml(content: str) -> list[str]:
             if str(key).strip()
         }:
             errors.append("authentication.group_role_map values must be OPERATOR or ADMIN")
-        if not (os.environ.get("ZEBRA_DAY_SESSION_SECRET") or str(auth.get("session_secret_key") or "").strip()):
+        if not (
+            os.environ.get("ZEBRA_DAY_SESSION_SECRET")
+            or str(auth.get("session_secret_key") or "").strip()
+        ):
             errors.append("authentication.session_secret_key is required")
         if not _normalize_string_list(auth.get("allowed_email_domains")):
             errors.append("authentication.allowed_email_domains must contain at least one domain")
@@ -341,9 +346,8 @@ class ZebraDaySettings:
                 or self.dag_read_service_token == self.internal_api_key
             ):
                 raise ValueError("DAG read service token must be strong and distinct")
-            if (
-                self.dag_read_actor != self.dag_read_actor.strip()
-                or any(ch.isspace() for ch in self.dag_read_actor)
+            if self.dag_read_actor != self.dag_read_actor.strip() or any(
+                ch.isspace() for ch in self.dag_read_actor
             ):
                 raise ValueError("DAG read actor must be one exact token")
 
@@ -366,7 +370,9 @@ class ZebraDaySettings:
 
         service = merged["service"]
         if service.get("deployment_code") != deployment_code:
-            raise ValueError(f"service.deployment_code in {config_path} must match {deployment_code}")
+            raise ValueError(
+                f"service.deployment_code in {config_path} must match {deployment_code}"
+            )
         auth = merged.get("authentication") or {}
         tapdb = merged.get("tapdb") or {}
         discovery = merged.get("discovery") or {}
@@ -435,11 +441,16 @@ class ZebraDaySettings:
             ).strip(),
             dag_read_service_token=str(
                 os.environ.get(
-                    str(auth.get("dag_read_service_token_env") or "ZEBRA_DAY_DAG_READ_SERVICE_TOKEN")
-                ) or ""
+                    str(
+                        auth.get("dag_read_service_token_env") or "ZEBRA_DAY_DAG_READ_SERVICE_TOKEN"
+                    )
+                )
+                or ""
             ),
             dag_read_actor=str(auth.get("dag_read_actor") or ""),
-            session_secret_key=str(os.environ.get("ZEBRA_DAY_SESSION_SECRET") or auth.get("session_secret_key") or "").strip(),
+            session_secret_key=str(
+                os.environ.get("ZEBRA_DAY_SESSION_SECRET") or auth.get("session_secret_key") or ""
+            ).strip(),
             session_cookie_name=str(auth.get("session_cookie_name") or "zebra_day_session"),
             allowed_email_domains=_normalize_string_list(
                 auth.get("allowed_email_domains") or DEFAULT_ALLOWED_EMAIL_DOMAINS

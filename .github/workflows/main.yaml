@@ -42,13 +42,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       ZEBRA_DAY_DEPLOYMENT_CODE: ci
-      DEPLOYMENT_CODE: ci
-      LSMC_DEPLOYMENT_CODE: ci
-      ZEBRA_DAY_SESSION_SECRET: zebra-day-ci-session-secret
-      XDG_CONFIG_HOME: ${{ runner.temp }}/zebra-day/config
-      XDG_DATA_HOME: ${{ runner.temp }}/zebra-day/data
-      XDG_STATE_HOME: ${{ runner.temp }}/zebra-day/state
-      XDG_CACHE_HOME: ${{ runner.temp }}/zebra-day/cache
 
     steps:
       - uses: actions/checkout@v4
@@ -66,14 +59,28 @@ jobs:
       - name: Prepare explicit CI runtime config
         run: |
           python - <<'PY'
+          import os
           from pathlib import Path
+
+          import yaml
           from zebra_day.settings import build_default_config_template
 
-          config_dir = Path(__import__("os").environ["XDG_CONFIG_HOME"]) / "zebra_day"
+          root = Path(os.environ["RUNNER_TEMP"]) / "zebra-day"
+          config_dir = root / "config" / "zebra_day"
           config_dir.mkdir(parents=True, exist_ok=True)
-          (config_dir / "zebra-day-config-ci.yaml").write_bytes(
-              build_default_config_template("ci")
+          path = config_dir / "zebra-day-config-ci.yaml"
+          config = yaml.safe_load(build_default_config_template("ci"))
+          config["authentication"]["mode"] = "none"
+          config["tapdb"].update(
+              config_path=str(config_dir / "tapdb.yaml"),
+              domain_registry_path=str(config_dir / "domains.json"),
+              prefix_ownership_registry_path=str(config_dir / "prefixes.json"),
           )
+          path.write_text(yaml.safe_dump(config), encoding="utf-8")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              for key in ("config", "data", "state", "cache"):
+                  print(f"XDG_{key.upper()}_HOME={root / key}", file=env)
+              print(f"ZEBRA_DAY_CONFIG_PATH={path}", file=env)
           PY
 
       - name: Install Playwright browsers

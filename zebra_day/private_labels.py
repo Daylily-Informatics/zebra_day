@@ -1,4 +1,5 @@
 """Render one square label in memory for a download or a physical Zebra printer."""
+
 from io import BytesIO
 from typing import Literal
 
@@ -55,13 +56,19 @@ def square_image(label: SquareLabel, dpi: float) -> Image.Image:
         bottom = start + round(dpi * (0.25 if label.size == "2x1" else 0.37))
         for i, bit in enumerate(modules):
             if bit == "1":
-                draw.rectangle((left+i*module, start, left+(i+1)*module-1, bottom), fill=0)
+                draw.rectangle(
+                    (left + i * module, start, left + (i + 1) * module - 1, bottom), fill=0
+                )
         start = bottom + round(dpi * 0.06)
 
     for height in range(round(dpi * 0.12), round(dpi * 0.058) - 1, -1):
         rows, y = [], start
-        fonts = {bold: ImageFont.truetype("DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf",
-                                         height + (2 if bold else 0)) for bold in (False, True)}
+        fonts = {
+            bold: ImageFont.truetype(
+                "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf", height + (2 if bold else 0)
+            )
+            for bold in (False, True)
+        }
         for line in label.lines:
             if line.gap_before:
                 y += round(dpi * 0.08)
@@ -94,5 +101,6 @@ def raster_zpl(image: Image.Image, *, tracking: str | None = None) -> str:
     # Indexed media uses the printer's registered top of form and calibrated dimensions.
     indexed = tracking in {"GAP/NOTCH", "WEB", "MARK", "BLACK MARK"}
     geometry = "" if indexed else f"^PW{image.width}^LL{image.height}"
-    return (f"^XA{geometry}^LH0,0^FO0,0"
-            f"^GFA,{len(dots)},{len(dots)},{stride},{dots.hex().upper()}^FS^XZ")
+    return (
+        f"^XA{geometry}^LH0,0^FO0,0^GFA,{len(dots)},{len(dots)},{stride},{dots.hex().upper()}^FS^XZ"
+    )

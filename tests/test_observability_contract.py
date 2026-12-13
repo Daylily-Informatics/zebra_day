@@ -11,8 +11,9 @@ import yaml
 from fastapi.testclient import TestClient
 
 from tests.fakes import sample_repository
+from tests.runtime_config import configured_data, select_config
 from zebra_day.client import ZebraDayClient
-from zebra_day.settings import ZebraDaySettings, build_default_config_template
+from zebra_day.settings import ZebraDaySettings
 from zebra_day.web.app import create_app
 from zebra_day.web.auth import SessionPrincipal, build_user_identity
 
@@ -35,11 +36,11 @@ def _set_xdg(monkeypatch, tmp_path, deployment: str = "local") -> None:
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    monkeypatch.setenv("ZEBRA_DAY_DEPLOYMENT_CODE", deployment)
+    select_config(monkeypatch, tmp_path, deployment)
     monkeypatch.setenv("ZEBRA_DAY_SESSION_SECRET", f"test-secret-{deployment}")
     config_path = tmp_path / "config" / "zebra_day" / f"zebra-day-config-{deployment}.yaml"
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    payload = yaml.safe_load(build_default_config_template(deployment))
+    payload = configured_data(tmp_path, deployment)
     payload["tapdb"]["physical_database"] = f"tapdb_{deployment}"
     config_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
 

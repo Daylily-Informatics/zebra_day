@@ -18,8 +18,8 @@ Usage (programmatic)::
 from __future__ import annotations
 
 import html as html_mod
-import logging
 import json
+import logging
 import re
 import socketserver
 import threading
@@ -99,8 +99,11 @@ def _build_zpl_response(cmd: str, p: PrinterProfile) -> str | None:
     """Return the response string for a ZPL command, or None if unknown."""
     if p.silent or p.web_only:
         return None
-    keys = {"device.location": "location", "device.user_p1": "aquarium_id",
-            "device.user_p2": "zebra_euid"}
+    keys = {
+        "device.location": "location",
+        "device.user_p1": "aquarium_id",
+        "device.user_p2": "zebra_euid",
+    }
     if cmd.startswith("! U1 getvar "):
         key = keys.get(cmd.split('"')[1])
         value = getattr(p, key) if key else None

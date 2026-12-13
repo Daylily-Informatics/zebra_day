@@ -249,13 +249,21 @@ def test_printer_commands_cover_empty_list_live_scan_and_sync(monkeypatch, tmp_p
     access = SimpleNamespace(require=lambda lab, right: None)
     monkeypatch.setattr(printer_module, "policy", lambda client: access)
     monkeypatch.setattr(printer_module, "store", lambda client: nullcontext())
-    monkeypatch.setattr(printer_module.monitoring, "refresh",
-                        lambda client, printer, timeout: {"state": "updated"})
-    monkeypatch.setattr(printer_module.monitoring, "fleet_row",
-                        lambda db, printer, access, lab: {
-                            "state": "Blocked", "address": printer.ip_address, "faults": ["paper out"],
-                            "last_attempt": None, "observed_at": None, "next": None,
-                        })
+    monkeypatch.setattr(
+        printer_module.monitoring, "refresh", lambda client, printer, timeout: {"state": "updated"}
+    )
+    monkeypatch.setattr(
+        printer_module.monitoring,
+        "fleet_row",
+        lambda db, printer, access, lab: {
+            "state": "Blocked",
+            "address": printer.ip_address,
+            "faults": ["paper out"],
+            "last_attempt": None,
+            "observed_at": None,
+            "next": None,
+        },
+    )
     monkeypatch.setattr(printer_module, "get_context", lambda: SimpleNamespace(json_mode=False))
 
     printer_module.list_printers(lab="missing", live=False, timeout=2.0, serial=None, model=None)

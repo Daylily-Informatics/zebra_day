@@ -55,14 +55,15 @@ def _status() -> None:
     try:
         client = ZebraDayClient(settings)
         from zebra_day.label_library import library
+
         with cli_attribution_scope():
             labs = client.list_labs()
             old = any(settings.fleet.labs[lab].library == "existing" for lab in labs)
             status_data["fleet"] = {
                 "labs": labs,
                 "printer_count": len(client.list_printers()),
-                "template_count": len({r["id"] for code in labs for r in library(client, code)}) +
-                                  (len(client.list_templates()) if old else 0),
+                "template_count": len({r["id"] for code in labs for r in library(client, code)})
+                + (len(client.list_templates()) if old else 0),
                 "label_profile_count": len(client.list_label_profiles()) if old else 0,
             }
     except Exception as exc:
@@ -155,7 +156,9 @@ def _bootstrap(
 
                 report = scan_lab(client, lab)
                 result["scan"] = report
-                result["discovered_printers"] = [r["euid"] for r in report["results"] if r.get("euid")]
+                result["discovered_printers"] = [
+                    r["euid"] for r in report["results"] if r.get("euid")
+                ]
 
     if get_context().json_mode:
         ccyo_out.emit_json(result)

@@ -117,13 +117,26 @@ def deployment_details(settings: ZebraDaySettings, git: dict[str, str]) -> list[
         ("TapDB physical database", settings.tapdb_physical_database),
         ("TapDB schema", settings.tapdb_schema_name),
         ("Authentication", settings.auth_mode),
-        ("Broker service", settings.external_broker_service_id if settings.auth_mode == "external_broker" else "Inactive"),
+        (
+            "Broker service",
+            settings.external_broker_service_id
+            if settings.auth_mode == "external_broker"
+            else "Inactive",
+        ),
         ("DAG reader", "Configured" if settings.dag_read_service_token else "Absent"),
         ("Internal API key", "Configured" if settings.internal_api_key else "Absent"),
-        ("Simulation worker", "Configured" if settings.fleet and settings.fleet.simulator_socket else "Absent"),
+        (
+            "Simulation worker",
+            "Configured" if settings.fleet and settings.fleet.simulator_socket else "Absent",
+        ),
     ]
     for package in ("daylily-tapdb", "cli-core-yo", "daylily-auth-cognito"):
-        rows.append((package, f"{version(package)} installed · {_declared_dependency_version(package)} pinned"))
+        rows.append(
+            (
+                package,
+                f"{version(package)} installed · {_declared_dependency_version(package)} pinned",
+            )
+        )
     return rows
 
 

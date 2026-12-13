@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 from tests.fakes import sample_repository
+from tests.runtime_config import configured_data, select_config
 from zebra_day.client import (
     PrinterRecord,
     TapDBFleetRepository,
@@ -83,7 +84,9 @@ def test_printer_stale_read_proposal_keeps_original_revision(monkeypatch):
 def test_existing_template_requires_its_original_observed_revision(monkeypatch):
     from daylily_tapdb.revisions import RevisionConflict
 
-    loaded = SimpleNamespace(uid="template-uid", record_revision=4, json_addl={}, euid="template-euid")
+    loaded = SimpleNamespace(
+        uid="template-uid", record_revision=4, json_addl={}, euid="template-euid"
+    )
 
     class Query:
         def filter(self, *_conditions):
@@ -106,13 +109,17 @@ def test_existing_template_requires_its_original_observed_revision(monkeypatch):
     repository.settings = SimpleNamespace(tapdb_client_id="zebra-day")
     repository._session = lambda *, commit: session_scope()
     repository._generic_instance = SimpleNamespace(
-        category="category", type="type", subtype="subtype", name="name",
+        category="category",
+        type="type",
+        subtype="subtype",
+        name="name",
         is_deleted=SimpleNamespace(is_=lambda _value: None),
     )
     monkeypatch.setattr(
         "zebra_day.client._tapdb_import",
         lambda _module: SimpleNamespace(
-            ObjectSelector=lambda **kwargs: kwargs, update_object=update_object,
+            ObjectSelector=lambda **kwargs: kwargs,
+            update_object=update_object,
         ),
     )
 
@@ -124,8 +131,8 @@ def test_existing_template_requires_its_original_observed_revision(monkeypatch):
 
 
 def test_repository_write_requires_explicit_scope_and_refreshes_operation_id():
-    from daylily_tapdb.security_context import Attribution
-    from daylily_tapdb.security_context import invocation_attribution
+    from daylily_tapdb.security_context import Attribution, invocation_attribution
+
     from zebra_day.client import attribution_scope
 
     observed = []
@@ -146,8 +153,12 @@ def test_repository_write_requires_explicit_scope_and_refreshes_operation_id():
     assert observed == [(False, None)]
 
     actor = Attribution(
-        actor_kind="service", actor_issuer="zebra-day", actor_subject="zebra-day:collector",
-        service_identity="zebra-day", request_id="invocation-1", operation_id="initial",
+        actor_kind="service",
+        actor_issuer="zebra-day",
+        actor_subject="zebra-day:collector",
+        service_identity="zebra-day",
+        request_id="invocation-1",
+        operation_id="initial",
     )
     with attribution_scope(actor):
         with repository._session(commit=True):
@@ -163,19 +174,25 @@ def test_repository_write_requires_explicit_scope_and_refreshes_operation_id():
 
 
 def test_cli_write_scope_requires_declared_native_envelope(monkeypatch, tmp_path):
-    monkeypatch.setattr(
-        "zebra_day.client.get_context", lambda: SimpleNamespace(invocation={})
-    )
+    monkeypatch.setattr("zebra_day.client.get_context", lambda: SimpleNamespace(invocation={}))
     with pytest.raises(RuntimeError, match="--attribution"):
         with cli_attribution_scope():
             pass
 
     path = tmp_path / "attribution.json"
-    path.write_text(json.dumps({
-        "actor_kind": "human", "actor_issuer": "https://issuer.example",
-        "actor_subject": "canonical-user", "service_identity": "zebra-day",
-        "request_id": "cli-invocation", "operation_id": "initial",
-    }), encoding="utf-8")
+    path.write_text(
+        json.dumps(
+            {
+                "actor_kind": "human",
+                "actor_issuer": "https://issuer.example",
+                "actor_subject": "canonical-user",
+                "service_identity": "zebra-day",
+                "request_id": "cli-invocation",
+                "operation_id": "initial",
+            }
+        ),
+        encoding="utf-8",
+    )
     monkeypatch.setattr(
         "zebra_day.client.get_context",
         lambda: SimpleNamespace(invocation={"attribution": str(path)}),
@@ -197,9 +214,7 @@ def test_cli_write_scope_requires_declared_native_envelope(monkeypatch, tmp_path
             pass
         with repository._session(commit=True):
             pass
-    assert [actor.actor_subject for _, actor in observed] == [
-        "canonical-user", "canonical-user"
-    ]
+    assert [actor.actor_subject for _, actor in observed] == ["canonical-user", "canonical-user"]
     assert observed[0][1].request_id == observed[1][1].request_id == "cli-invocation"
     assert observed[0][1].operation_id != observed[1][1].operation_id
 
@@ -217,12 +232,12 @@ def _set_xdg(monkeypatch, tmp_path, deployment="local") -> None:
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    monkeypatch.setenv("ZEBRA_DAY_DEPLOYMENT_CODE", deployment)
+    select_config(monkeypatch, tmp_path, deployment)
     monkeypatch.setenv("ZEBRA_DAY_SESSION_SECRET", f"test-secret-{deployment}")
     config_path = tmp_path / "config" / "zebra_day" / f"zebra-day-config-{deployment}.yaml"
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(
-        build_default_config_template(deployment).decode("utf-8"),
+        yaml.safe_dump(configured_data(tmp_path, deployment), sort_keys=False),
         encoding="utf-8",
     )
 
@@ -651,23 +666,35 @@ def test_api_client_forwards_original_printer_revision():
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
-            return httpx.Response(200, json={
-                "printer_euid": "printer-from-service", "lab": "default",
-                "ip_address": "192.0.2.10", "record_revision": 3,
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "printer_euid": "printer-from-service",
+                    "lab": "default",
+                    "ip_address": "192.0.2.10",
+                    "record_revision": 3,
+                },
+            )
         observed.append(json.loads(request.content))
-        return httpx.Response(200, json={
-            "printer_euid": "printer-from-service", "lab": "default",
-            "ip_address": "192.0.2.10", "record_revision": 4,
-        })
+        return httpx.Response(
+            200,
+            json={
+                "printer_euid": "printer-from-service",
+                "lab": "default",
+                "ip_address": "192.0.2.10",
+                "record_revision": 4,
+            },
+        )
 
     transport = httpx.MockTransport(handler)
     client = httpx.Client(base_url="https://example.test", transport=transport)
     api_client = ZebraDayApiClient("https://example.test", client=client)
     original = api_client.get_printer("printer-from-service", "default")
     updated = api_client.update_printer_metadata(
-        "default", "printer-from-service",
-        expected_revision=original.record_revision, notes="curated",
+        "default",
+        "printer-from-service",
+        expected_revision=original.record_revision,
+        notes="curated",
     )
     assert observed == [{"expected_revision": 3, "notes": "curated"}]
     assert updated.record_revision == 4

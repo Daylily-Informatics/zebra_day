@@ -1,4 +1,5 @@
 """One trusted worker owns isolated simulator sessions. Serve only on a private Unix socket."""
+
 from __future__ import annotations
 
 import argparse
@@ -7,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
-from threading import RLock, Event
+from threading import Event, RLock
 from typing import Literal
 from uuid import uuid4
 
@@ -23,8 +24,9 @@ class Profile(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model: Literal["GK420t", "ZD421", "ZD621", "ZT230"]
     density: Literal[8, 12]
-    state: Literal["ready", "silent", "paper_out", "ribbon_out", "head_up", "paused",
-                   "buffer_full", "web_only"] = "ready"
+    state: Literal[
+        "ready", "silent", "paper_out", "ribbon_out", "head_up", "paused", "buffer_full", "web_only"
+    ] = "ready"
     length: int = Field(default=240, gt=0, le=65535)
     width: int = Field(default=800, gt=0, le=65535)
     tracking: Literal["GAP/NOTCH", "MARK", "CONTINUOUS"] = "GAP/NOTCH"
@@ -41,9 +43,27 @@ class Selection(BaseModel):
 
 class Control(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["start", "list", "status", "change", "move", "scan", "activate", "refresh",
-                    "assign", "reset", "conflict", "preview", "capture", "stop", "cancel",
-                    "backup", "compare", "restore", "configurations"]
+    action: Literal[
+        "start",
+        "list",
+        "status",
+        "change",
+        "move",
+        "scan",
+        "activate",
+        "refresh",
+        "assign",
+        "reset",
+        "conflict",
+        "preview",
+        "capture",
+        "stop",
+        "cancel",
+        "backup",
+        "compare",
+        "restore",
+        "configurations",
+    ]
     session: str = ""
     scenario: Literal["custom", "duplicate", "occupied", "unsupported"] = "custom"
     profiles: list[Profile] = Field(default_factory=list, max_length=254)
@@ -95,7 +115,15 @@ class Session:
         profile.dots_per_mm = entry.density
         profile.method, profile.sensor = entry.method, entry.sensor
         profile.length, profile.width, profile.tracking = entry.length, entry.width, entry.tracking
-        for flag in ("silent", "paper_out", "ribbon_out", "head_up", "paused", "buffer_full", "web_only"):
+        for flag in (
+            "silent",
+            "paper_out",
+            "ribbon_out",
+            "head_up",
+            "paused",
+            "buffer_full",
+            "web_only",
+        ):
             setattr(profile, flag, flag == entry.state)
 
     def listen(self, slot, profile):
@@ -131,17 +159,27 @@ class Session:
                 self.cancel.clear()
                 self.report = None
                 try:
-                    self.report = scan(self.client, self.lab, [d.host for d in self.devices],
-                                       scope=[self.lab], http_port=18080, cancelled=self.cancel.is_set)
+                    self.report = scan(
+                        self.client,
+                        self.lab,
+                        [d.host for d in self.devices],
+                        scope=[self.lab],
+                        http_port=18080,
+                        cancelled=self.cancel.is_set,
+                    )
                 except InterruptedError:
                     self.report = {"state": "canceled", "results": []}
             elif action == "activate":
-                verified = {r["euid"] for r in (self.report or {}).get("results", [])
-                            if r["outcome"] in {"draft", "known", "moved"}}
+                verified = {
+                    r["euid"]
+                    for r in (self.report or {}).get("results", [])
+                    if r["outcome"] in {"draft", "known", "moved"}
+                }
                 if any(item.euid not in verified for item in command.selected):
                     raise ValueError("Scan the simulated fleet and choose a verified draft")
-                data["activation"] = activate(self.client, self.lab,
-                                              [x.model_dump() for x in command.selected])
+                data["activation"] = activate(
+                    self.client, self.lab, [x.model_dump() for x in command.selected]
+                )
             elif action not in {"start", "status"}:
                 if command.device >= len(self.devices):
                     raise ValueError("Unknown virtual device")
@@ -168,8 +206,14 @@ class Session:
                     self.report = None
                 else:
                     rows = self.client.repository.list_printers(self.lab)
-                    matched = next((r for r in rows if r.ip_address == dev.host and
-                                    r.serial == profile.serial), None)
+                    matched = next(
+                        (
+                            r
+                            for r in rows
+                            if r.ip_address == dev.host and r.serial == profile.serial
+                        ),
+                        None,
+                    )
                     if not matched:
                         raise ValueError("Discover the device at its current address first")
                     if action == "conflict":
@@ -184,51 +228,83 @@ class Session:
                         if matched.status != "active":
                             raise ValueError("Activate this virtual printer first")
                         from zebra_day.device_metadata import apply
-                        data["metadata"] = apply(self.client.repository, matched, str(uuid4()),
-                                                 {"zebra_euid": ""}, None, None, True)
+
+                        data["metadata"] = apply(
+                            self.client.repository,
+                            matched,
+                            str(uuid4()),
+                            {"zebra_euid": ""},
+                            None,
+                            None,
+                            True,
+                        )
                     elif action == "configurations":
-                        data["snapshots"] = self.client.repository.configurations(self.lab, matched.euid)
+                        data["snapshots"] = self.client.repository.configurations(
+                            self.lab, matched.euid
+                        )
                     elif action == "restore":
                         if not command.snapshot:
                             raise ValueError("Select a saved simulation configuration")
                         data["recovery"] = self.client._apply_settings(
-                            matched, str(uuid4()), "restore", command.snapshot)
+                            matched, str(uuid4()), "restore", command.snapshot
+                        )
                     elif action in {"refresh", "backup", "compare"}:
-                        from zebra_day.hardware import observed
                         from zebra_day.cmd_mgr import ZebraPrinter
+                        from zebra_day.hardware import observed
+
                         current = observed(
-                            dev.host, matched.serial, ZebraPrinter.DEFAULT_TIMEOUT,
-                            expected_marker=matched.euid)
+                            dev.host,
+                            matched.serial,
+                            ZebraPrinter.DEFAULT_TIMEOUT,
+                            expected_marker=matched.euid,
+                        )
                         self.observations[dev.host] = current
                         if action == "backup":
                             if matched.identity_review or matched.status != "active":
                                 raise ValueError("Select an active, identified virtual printer")
                             data["backup"] = self.client.repository.retain_observation(
-                                matched, current, capture=True)
+                                matched, current, capture=True
+                            )
                         elif action == "compare":
-                            saved = self.client.repository.configuration(self.lab, matched.euid, command.snapshot)
-                            data["comparison"] = self.client.compare_readings(saved, current, command.snapshot)
+                            saved = self.client.repository.configuration(
+                                self.lab, matched.euid, command.snapshot
+                            )
+                            data["comparison"] = self.client.compare_readings(
+                                saved, current, command.snapshot
+                            )
                     elif action in {"preview", "capture"}:
                         if matched.status != "active" or profile.silent or profile.web_only:
                             raise ValueError("Select an active and responding virtual printer")
-                        if matched.identity_review or (profile.zebra_euid and profile.zebra_euid != matched.euid):
+                        if matched.identity_review or (
+                            profile.zebra_euid and profile.zebra_euid != matched.euid
+                        ):
                             raise ValueError("Resolve the identity conflict")
                         # Capture is local. There is deliberately no live dispatch route.
                         destination = (dev.host, matched.euid, profile.dots_per_mm, profile.width)
-                        if private_job is not None and private_job["density"] != profile.dots_per_mm:
+                        if (
+                            private_job is not None
+                            and private_job["density"] != profile.dots_per_mm
+                        ):
                             raise ValueError("The virtual printhead changed. Preview again.")
                         if action == "preview":
                             if private_job is not None:
-                                preview = {k: v for k, v in private_job.items() if k != "activation"}
+                                preview = {
+                                    k: v for k, v in private_job.items() if k != "activation"
+                                }
                                 preview["private"] = True
                             else:
                                 from zebra_day.label_library import Artwork, catalogue
+
                                 entry = catalogue()[command.sample]
                                 art = Artwork.model_validate(entry["art"])
-                                preview = {"name": art.name, "revision": entry["revision"],
-                                           "width": art.width, "height": art.height,
-                                           "density": profile.dots_per_mm,
-                                           "label": art.render(profile.dots_per_mm, art.samples)}
+                                preview = {
+                                    "name": art.name,
+                                    "revision": entry["revision"],
+                                    "width": art.width,
+                                    "height": art.height,
+                                    "density": profile.dots_per_mm,
+                                    "label": art.render(profile.dots_per_mm, art.samples),
+                                }
                             if round(preview["width"] * profile.dots_per_mm) > profile.width:
                                 raise ValueError("This label exceeds the virtual print width")
                             preview["preview_id"] = uuid4().hex
@@ -237,28 +313,47 @@ class Session:
                         else:
                             if command.preview_id:
                                 pending = self.previews.get(command.device)
-                                if (not pending or pending[0] != destination or
-                                        pending[1]["preview_id"] != command.preview_id or pending[2] != private_job):
+                                if (
+                                    not pending
+                                    or pending[0] != destination
+                                    or pending[1]["preview_id"] != command.preview_id
+                                    or pending[2] != private_job
+                                ):
                                     raise ValueError("Preview this virtual destination again")
                                 _, captured, _ = self.previews.pop(command.device)
                             else:
                                 if private_job is not None or not command.label.strip():
                                     raise ValueError("Supply a format to capture")
-                                captured = {"name": "One-off ZPL", "revision": None, "label": command.label}
+                                captured = {
+                                    "name": "One-off ZPL",
+                                    "revision": None,
+                                    "label": command.label,
+                                }
                             profile.last_format = captured["label"]
                             self.captures.append({**captured, "device": matched.euid})
                             data["captured"] = captured["label"]
             from zebra_day.label_library import catalogue
-            data.update(report=self.report, captures=self.captures,
-                        examples={k: v["art"]["name"] for k, v in catalogue().items()}, devices=[
-                {"address": dev.host, "profile": asdict(dev.profile),
-                 "observation": self.observations.get(dev.host)} for dev in self.devices],
-                printers=[p.to_payload() for p in self.client.repository.list_printers(self.lab)])
+
+            data.update(
+                report=self.report,
+                captures=self.captures,
+                examples={k: v["art"]["name"] for k, v in catalogue().items()},
+                devices=[
+                    {
+                        "address": dev.host,
+                        "profile": asdict(dev.profile),
+                        "observation": self.observations.get(dev.host),
+                    }
+                    for dev in self.devices
+                ],
+                printers=[p.to_payload() for p in self.client.repository.list_printers(self.lab)],
+            )
             return data
 
 
 def build_worker(client):
     from daylily_tapdb.security_context import Attribution
+
     sessions = {}
     guard = RLock()
 
@@ -278,23 +373,36 @@ def build_worker(client):
         command = Control.model_validate(payload["command"])
         owner = (actor.actor_issuer, actor.actor_subject)
         lab = payload["lab"]
-        if (client.settings.deployment_is_production or
-                client.repository.database_identity[0] == payload["database"][0] or
-                client.repository.database_identity[1] == payload["database"][1]):
+        if (
+            client.settings.deployment_is_production
+            or client.repository.database_identity[0] == payload["database"][0]
+            or client.repository.database_identity[1] == payload["database"][1]
+        ):
             raise HTTPException(409, "A separate nonproduction database and login are required")
         with attribution_scope(actor):
             try:
                 with guard:
                     if command.action == "list":
-                        return {"sessions": [s.summary() for s in sessions.values()
-                                             if s.origin == lab and (s.owner == owner or payload["admin"])]}
+                        return {
+                            "sessions": [
+                                s.summary()
+                                for s in sessions.values()
+                                if s.origin == lab and (s.owner == owner or payload["admin"])
+                            ]
+                        }
                     if command.action == "start":
                         target = Session(client, owner, lab, command)
                         sessions[target.key] = target
                     else:
                         target = sessions.get(command.session)
-                        if (target is None or lab != target.origin or
-                                (target.owner != owner and not (payload["admin"] and command.action == "stop"))):
+                        if (
+                            target is None
+                            or lab != target.origin
+                            or (
+                                target.owner != owner
+                                and not (payload["admin"] and command.action == "stop")
+                            )
+                        ):
                             raise HTTPException(404, "Session unavailable")
                     if command.action == "stop":
                         sessions.pop(target.key)
@@ -304,11 +412,13 @@ def build_worker(client):
                 return target.run(command, payload.get("private_job"))
             except (ValueError, OSError, KeyError) as error:
                 raise HTTPException(409, str(error)) from error
+
     return app
 
 
 def main():
     import uvicorn
+
     parser = argparse.ArgumentParser(description="Isolated Zebra Day printer simulator")
     parser.add_argument("--socket", type=Path, required=True)
     parser.add_argument("--deployment", required=True)

@@ -1,9 +1,10 @@
 """Discovery results and registration outcomes are separate facts."""
+
 from __future__ import annotations
 
+import logging
 from collections import Counter
 from dataclasses import replace
-import logging
 
 from zebra_day import device_metadata, hardware
 from zebra_day.printer_protocol import probe_targets
@@ -13,6 +14,7 @@ log = logging.getLogger(__name__)
 
 def register_replies(client, lab, replies, *, scope, cancelled=lambda: False):
     from zebra_day.client import PrinterRecord
+
     known = [p for p in client.repository.list_printers() if p.lab in scope]
     counts = Counter(r["serial"].casefold() for r in replies if r["serial"])
     flagged = set()
@@ -22,12 +24,21 @@ def register_replies(client, lab, replies, *, scope, cancelled=lambda: False):
         for printer in known:
             if printer.lab != lab or printer.euid in flagged:
                 continue
-            same_serial = reply["serial"] and printer.serial.casefold() == reply["serial"].casefold()
+            same_serial = (
+                reply["serial"] and printer.serial.casefold() == reply["serial"].casefold()
+            )
             if not same_serial and printer.ip_address != reply["ip_address"]:
                 continue
             if printer.identity_review != reason:
-                client.repository.upsert_printer(replace(printer, device_manifest={
-                    **(printer.device_manifest or {}), "identity_review": reason}))
+                client.repository.upsert_printer(
+                    replace(
+                        printer,
+                        device_manifest={
+                            **(printer.device_manifest or {}),
+                            "identity_review": reason,
+                        },
+                    )
+                )
             flagged.add(printer.euid)
 
     for reply in replies:
@@ -44,17 +55,28 @@ def register_replies(client, lab, replies, *, scope, cancelled=lambda: False):
                 flag(reply, "Duplicate serial")
             except Exception:
                 log.exception("Could not record duplicate printer identity")
-                yield result | {"outcome": "save_failed", "reason": "Could not save duplicate serial conflict"}, None
+                yield (
+                    result
+                    | {
+                        "outcome": "save_failed",
+                        "reason": "Could not save duplicate serial conflict",
+                    },
+                    None,
+                )
                 continue
             yield result | {"outcome": "conflict", "reason": "Duplicate serial"}, None
             continue
         previous = matches[0] if matches else None
         if previous and previous.lab != lab:
-            yield result | {"outcome": "conflict", "reason": "Already assigned. Request sharing."}, None
+            yield (
+                result | {"outcome": "conflict", "reason": "Already assigned. Request sharing."},
+                None,
+            )
             continue
         try:
-            probe = PrinterRecord(printer_id="", lab=lab, ip_address=reply["ip_address"],
-                                  serial=reply["serial"])
+            probe = PrinterRecord(
+                printer_id="", lab=lab, ip_address=reply["ip_address"], serial=reply["serial"]
+            )
             fields = device_metadata.read(probe)["fields"]
             result["markers"] = fields
             marker = fields["zebra_euid"]
@@ -63,17 +85,33 @@ def register_replies(client, lab, replies, *, scope, cancelled=lambda: False):
             if cancelled():
                 break
             record = client.repository.reconcile_discovery(
-                lab, {**reply, "zebra_euid": marker, "scope": list(scope)})
-            outcome = "draft" if not previous else (
-                "moved" if previous.ip_address != record.ip_address else "known")
-            yield result | {"outcome": outcome, "euid": record.euid,
-                            "status": record.status, "revision": record.record_revision}, record
+                lab, {**reply, "zebra_euid": marker, "scope": list(scope)}
+            )
+            outcome = (
+                "draft"
+                if not previous
+                else ("moved" if previous.ip_address != record.ip_address else "known")
+            )
+            yield (
+                result
+                | {
+                    "outcome": outcome,
+                    "euid": record.euid,
+                    "status": record.status,
+                    "revision": record.record_revision,
+                },
+                record,
+            )
         except hardware.ChassisConflict as error:
             try:
                 flag(reply, str(error))
             except Exception:
                 log.exception("Could not record printer identity conflict")
-                yield result | {"outcome": "save_failed", "reason": "Could not save identity conflict"}, None
+                yield (
+                    result
+                    | {"outcome": "save_failed", "reason": "Could not save identity conflict"},
+                    None,
+                )
                 continue
             yield result | {"outcome": "conflict", "reason": str(error)}, None
         except OSError as error:
@@ -92,12 +130,23 @@ def scan(client, lab, targets, *, scope, http_port=None, cancelled=lambda: False
             raise InterruptedError("Scan canceled")
         checked = event["checked"] if event["kind"] == "checked" else checked
 
-    replies = probe_targets(targets, scan_wait=client.settings.default_scan_wait_seconds,
-                            scan_http_port=http_port, progress_callback=progress)
+    replies = probe_targets(
+        targets,
+        scan_wait=client.settings.default_scan_wait_seconds,
+        scan_http_port=http_port,
+        progress_callback=progress,
+    )
     rows = [r for r, _ in register_replies(client, lab, replies, scope=scope, cancelled=cancelled)]
-    return {"checked": checked, "replied": len(replies), "results": rows,
-            "state": "canceled" if cancelled() else "partial" if any(
-                r["outcome"] == "save_failed" for r in rows) else "complete"}
+    return {
+        "checked": checked,
+        "replied": len(replies),
+        "results": rows,
+        "state": "canceled"
+        if cancelled()
+        else "partial"
+        if any(r["outcome"] == "save_failed" for r in rows)
+        else "complete",
+    }
 
 
 def scan_lab(client, lab, groups=None):
@@ -116,8 +165,11 @@ def scan_lab(client, lab, groups=None):
     for row in report["results"]:
         row["groups"] = [k for k, ips in networks.items() if row["ip_address"] in ips]
     report["groups"] = [
-        {"name": name, "targets": len(ips),
-         "replied": sum(name in row["groups"] for row in report["results"])}
+        {
+            "name": name,
+            "targets": len(ips),
+            "replied": sum(name in row["groups"] for row in report["results"]),
+        }
         for name, ips in networks.items()
     ]
     return report
@@ -125,17 +177,29 @@ def scan_lab(client, lab, groups=None):
 
 def activate(client, lab, selection):
     from daylily_tapdb.revisions import RevisionConflict
+
     results = []
     for item in selection:
         try:
             p = client.repository.get_printer_by_euid(item["euid"])
-            if (not p or p.lab != lab or p.status != "draft" or not p.serial or p.identity_review or
-                    p.discovery_source != "zpl"):
+            if (
+                not p
+                or p.lab != lab
+                or p.status != "draft"
+                or not p.serial
+                or p.identity_review
+                or p.discovery_source != "zpl"
+            ):
                 raise ValueError("A verified draft in this home lab is required")
-            updated = client.repository.upsert_printer(replace(
-                p, status="active", record_revision=item["revision"],
-                printer_name=item.get("name") or p.printer_name,
-                lab_location=item.get("location", p.lab_location)))
+            updated = client.repository.upsert_printer(
+                replace(
+                    p,
+                    status="active",
+                    record_revision=item["revision"],
+                    printer_name=item.get("name") or p.printer_name,
+                    lab_location=item.get("location", p.lab_location),
+                )
+            )
             results.append({"euid": updated.euid, "status": updated.status})
         except (ValueError, RevisionConflict) as error:
             results.append({"euid": item["euid"], "status": "review", "reason": str(error)})

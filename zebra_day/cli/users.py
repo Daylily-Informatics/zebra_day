@@ -10,8 +10,8 @@ from cli_core_yo import ccyo_out
 from cli_core_yo.runtime import get_context
 
 from zebra_day.cli._commands import REQUIRED_JSON, REQUIRED_MUTATING, register_group_commands
-from zebra_day.settings import ZebraDaySettings
 from zebra_day.cli.daycog_config import load_daycog_contract
+from zebra_day.settings import ZebraDaySettings
 
 if TYPE_CHECKING:
     from cli_core_yo.registry import CommandRegistry

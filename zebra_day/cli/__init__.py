@@ -34,7 +34,8 @@ def _zday_info_hook() -> list[tuple[str, str]]:
 
     settings = ZebraDaySettings.from_context()
     rows = [
-        row for row in deployment_details(settings, resolve_git_metadata().model_dump())
+        row
+        for row in deployment_details(settings, resolve_git_metadata().model_dump())
         if row[0] != "Config file"  # CLI Core includes the selected config path.
     ]
     rows.append(("Logs directory", str(settings.logs_dir)))
@@ -157,7 +158,7 @@ spec = CliSpec(
                 value_type="bool",
                 default=False,
                 help="Disable web and API auth for this invocation.",
-            )
+            ),
         ]
     ),
     plugins=PluginSpec(

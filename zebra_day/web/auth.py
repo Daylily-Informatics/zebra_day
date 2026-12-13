@@ -44,8 +44,8 @@ from fastapi import Request, status
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import RedirectResponse, Response
 
-from zebra_day.logging_config import get_logger
 from zebra_day.client import attribution_scope
+from zebra_day.logging_config import get_logger
 from zebra_day.rbac import parse_groups, roles_from_groups
 from zebra_day.settings import (
     DEFAULT_ALLOWED_EMAIL_DOMAINS,
@@ -755,7 +755,7 @@ class CognitoAuthMiddleware(BaseHTTPMiddleware):
         )
         token = set_invocation_attribution(actor)
         try:
-            with attribution_scope(actor, roles=user.get('roles') or ()):
+            with attribution_scope(actor, roles=user.get("roles") or ()):
                 return await call_next(request)  # type: ignore[no-any-return]
         finally:
             reset_invocation_attribution(token)
@@ -796,42 +796,68 @@ class CognitoAuthMiddleware(BaseHTTPMiddleware):
         print_hash = os.environ.get("ZEBRA_BLOOM_PRINT_TOKEN_SHA256", "")
         header = request.headers.get("authorization", "")
         observer = os.environ.get("ZEBRA_FLEET_OBSERVER_SHA256", "")
-        if observer and header.startswith("Bearer ") and hmac.compare_digest(
-                hashlib.sha256(header[7:].encode()).hexdigest(), observer):
+        if (
+            observer
+            and header.startswith("Bearer ")
+            and hmac.compare_digest(hashlib.sha256(header[7:].encode()).hexdigest(), observer)
+        ):
             if request.method != "GET" or request.url.path not in {
-                    "/health", "/obs_services", "/api_health", "/endpoint_health",
-                    "/db_health", "/auth_health", "/my_health"}:
+                "/health",
+                "/obs_services",
+                "/api_health",
+                "/endpoint_health",
+                "/db_health",
+                "/auth_health",
+                "/my_health",
+            }:
                 return Response(status_code=403)
             request.state.user = {"service_principal": True, "auth_mode": "fleet_observer"}
             request.state.auth_mode = "fleet_observer"
             return await self._continue_authenticated(request, call_next)
         atlas_hash = os.environ.get("ZEBRA_ATLAS_LABEL_TOKEN_SHA256", "")
-        if atlas_hash and header.startswith("Bearer ") and hmac.compare_digest(
-            hashlib.sha256(header[7:].encode()).hexdigest(), atlas_hash
+        if (
+            atlas_hash
+            and header.startswith("Bearer ")
+            and hmac.compare_digest(hashlib.sha256(header[7:].encode()).hexdigest(), atlas_hash)
         ):
             path = request.url.path
-            allowed = (request.method == "POST" and path in {
-                "/api/v1/private-labels/render/png", "/api/v1/private-labels/render/pdf",
-                "/api/v1/private-labels/print",
-            }) or (request.method == "GET" and re.fullmatch(r"/api/v1/labs/[^/]+/printers", path))
+            allowed = (
+                request.method == "POST"
+                and path
+                in {
+                    "/api/v1/private-labels/render/png",
+                    "/api/v1/private-labels/render/pdf",
+                    "/api/v1/private-labels/print",
+                }
+            ) or (request.method == "GET" and re.fullmatch(r"/api/v1/labs/[^/]+/printers", path))
             if not allowed:
                 return Response(status_code=403)
             request.state.user = {"service_principal": True, "auth_mode": "atlas_labels"}
             request.state.auth_mode = "atlas_labels"
             return await self._continue_authenticated(request, call_next)
 
-        if print_hash and header.startswith("Bearer ") and hmac.compare_digest(
-            hashlib.sha256(header[7:].encode()).hexdigest(), print_hash
+        if (
+            print_hash
+            and header.startswith("Bearer ")
+            and hmac.compare_digest(hashlib.sha256(header[7:].encode()).hexdigest(), print_hash)
         ):
             path, method = request.url.path, request.method
-            allowed = method == "GET" and (
-                path in {"/api/v1/labs", "/api/v1/label-profiles"}
-                or re.fullmatch(r"/api/v1/labs/[^/]+/printers", path)
-                or re.fullmatch(r"/api/v1/print/jobs/[0-9a-f-]{36}", path)
-            ) or method == "POST" and path == "/api/v1/print"
+            allowed = (
+                method == "GET"
+                and (
+                    path in {"/api/v1/labs", "/api/v1/label-profiles"}
+                    or re.fullmatch(r"/api/v1/labs/[^/]+/printers", path)
+                    or re.fullmatch(r"/api/v1/print/jobs/[0-9a-f-]{36}", path)
+                )
+                or method == "POST"
+                and path == "/api/v1/print"
+            )
             if not allowed:
-                return Response(content='{"detail":"Print credential scope denied"}',
-                                media_type="application/json", status_code=403)
+                return Response(
+                    content='{"detail":"Print credential scope denied"}',
+                    media_type="application/json",
+                    status_code=403,
+                )
             request.state.user = {"service_principal": True, "auth_mode": "bloom_print"}
             request.state.auth_mode = "bloom_print"
             return await self._continue_authenticated(request, call_next)

@@ -1,12 +1,25 @@
 """Explicit deployment grants. The lab selection is never an authorization decision."""
+
 from __future__ import annotations
 
 from ipaddress import IPv4Address, IPv4Network
 from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-Permission = Literal["view", "print", "design", "share", "activate", "manage", "simulate",
-                     "raw", "observe", "migrate", "collect"]
+Permission = Literal[
+    "view",
+    "print",
+    "design",
+    "share",
+    "activate",
+    "manage",
+    "simulate",
+    "raw",
+    "observe",
+    "migrate",
+    "collect",
+]
 
 
 class Lab(BaseModel):
@@ -20,7 +33,6 @@ class Lab(BaseModel):
     discovery_groups: dict[str, list[IPv4Network]] = Field(default_factory=dict)
     http_port: int | None = Field(None, ge=1, le=65535)
     library: Literal["existing", "versioned"]
-
 
     def networks(self) -> dict[str, set[str]]:
         """Selectors can narrow the approved list, never extend it."""
@@ -56,10 +68,12 @@ class Fleet(BaseModel):
     @model_validator(mode="after")
     def valid_sites(self):
         import re
+
         if len({lab.organization for lab in self.labs.values() if lab.library == "existing"}) > 1:
             raise ValueError("The original template catalogue may belong to only one organization")
         if len({lab.site for lab in self.labs.values()}) != len(
-                {(lab.site, lab.organization) for lab in self.labs.values()}):
+            {(lab.site, lab.organization) for lab in self.labs.values()}
+        ):
             raise ValueError("A site code may identify only one organization")
         for code, lab in self.labs.items():
             if not re.fullmatch(r"[a-zA-Z0-9_-]+", code):
@@ -72,7 +86,9 @@ class Fleet(BaseModel):
                 raise ValueError("Duplicate discovery address")
             for name, addresses in lab.networks().items():
                 if not name.strip() or name.strip() != name or not addresses:
-                    raise ValueError(f"Each named network in {code} needs a name and approved targets")
+                    raise ValueError(
+                        f"Each named network in {code} needs a name and approved targets"
+                    )
         if self.simulator_socket and not self.simulator_socket.startswith("/"):
             raise ValueError("An absolute simulator socket path is required")
         return self
@@ -103,7 +119,9 @@ class Access:
         if not self.fleet:
             raise PermissionError("Configure fleet labs, explicit grants and site rates before use")
         if not self.allows(code, permission):
-            raise PermissionError(f"This identity lacks {permission} permission in the selected lab")
+            raise PermissionError(
+                f"This identity lacks {permission} permission in the selected lab"
+            )
         return self.fleet.labs[code]
 
     def visible(self, permission="view"):
@@ -117,11 +135,13 @@ class Access:
 
     def check_range(self, code, stub, port):
         lab = self.require(code, "manage")
-        if (port and lab.http_port != port) or not set(IPv4Network(f"{stub}.0/24").hosts()).issubset(
-                lab.discovery):
+        if (port and lab.http_port != port) or not set(
+            IPv4Network(f"{stub}.0/24").hosts()
+        ).issubset(lab.discovery):
             raise PermissionError("Select the site's configured targets in Discovery")
 
 
 def policy(client):
     from zebra_day.client import _authenticated_roles, _write_attribution
+
     return Access(client.settings, _write_attribution.get(), _authenticated_roles.get())

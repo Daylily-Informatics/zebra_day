@@ -5,12 +5,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlparse
 
+import yaml
 from fastapi.testclient import TestClient
 
 from tests.fakes import sample_repository
+from tests.runtime_config import configured_data, select_config
 from zebra_day import __version__
 from zebra_day.client import ZebraDayClient
-from zebra_day.settings import ZebraDaySettings, build_default_config_template
+from zebra_day.settings import ZebraDaySettings
 from zebra_day.web.app import create_app
 from zebra_day.web.auth import SessionPrincipal, build_user_identity
 
@@ -21,12 +23,12 @@ def _set_xdg(monkeypatch, tmp_path, deployment="local") -> None:
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    monkeypatch.setenv("ZEBRA_DAY_DEPLOYMENT_CODE", deployment)
+    select_config(monkeypatch, tmp_path, deployment)
     monkeypatch.setenv("ZEBRA_DAY_SESSION_SECRET", f"test-secret-{deployment}")
     config_path = tmp_path / "config" / "zebra_day" / f"zebra-day-config-{deployment}.yaml"
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(
-        build_default_config_template(deployment).decode("utf-8"),
+        yaml.safe_dump(configured_data(tmp_path, deployment), sort_keys=False),
         encoding="utf-8",
     )
 
@@ -410,9 +412,7 @@ def test_printer_patch_requires_the_revision_from_original_get(monkeypatch, tmp_
         accepted = client.patch(
             path, json={"notes": "first proposal", "expected_revision": revision}
         )
-        stale = client.patch(
-            path, json={"notes": "stale proposal", "expected_revision": revision}
-        )
+        stale = client.patch(path, json={"notes": "stale proposal", "expected_revision": revision})
         current = client.get(path)
 
     assert original.status_code == 200

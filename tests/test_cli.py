@@ -179,8 +179,7 @@ def test_bootstrap_local_uses_existing_namespace_config(monkeypatch, tmp_path):
     monkeypatch.setattr("zebra_day.cli.tapdb.subprocess", SimpleNamespace(run=fake_run))
 
     tapdb_config_path.parent.mkdir(parents=True, exist_ok=True)
-    tapdb_config_path.write_text("target: {}
-", encoding="utf-8")
+    tapdb_config_path.write_text("target: {}\n", encoding="utf-8")
     result = runner.invoke(zebra_cli.app, ["tapdb", "bootstrap", "local", "--no-gui"])
     assert result.exit_code == 0
     assert commands == [

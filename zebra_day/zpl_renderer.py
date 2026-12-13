@@ -242,8 +242,9 @@ def render_zpl_to_png(
             values = cmd[2:].split(",")
             if len(values) >= 3 and all(x.isdecimal() for x in values[:3]):
                 w, h, thickness = map(int, values[:3])
-                draw.rectangle((state.x, state.y, state.x + w, state.y + h),
-                               outline="black", width=thickness)
+                draw.rectangle(
+                    (state.x, state.y, state.x + w, state.y + h), outline="black", width=thickness
+                )
             elif warnings is not None:
                 warnings.append("Unsupported box parameters")
             continue
@@ -253,8 +254,12 @@ def render_zpl_to_png(
                 stride = int(parts[3])
                 data = bytes.fromhex(parts[4])
                 if stride and data and len(data) % stride == 0:
-                    bitmap = Image.frombytes("1", (stride*8, len(data)//stride), data)
-                    img.paste("black", (state.x, state.y, state.x+bitmap.width, state.y+bitmap.height), bitmap)
+                    bitmap = Image.frombytes("1", (stride * 8, len(data) // stride), data)
+                    img.paste(
+                        "black",
+                        (state.x, state.y, state.x + bitmap.width, state.y + bitmap.height),
+                        bitmap,
+                    )
                     continue
             if warnings is not None:
                 warnings.append("Compressed graphic omitted")
@@ -276,7 +281,9 @@ def render_zpl_to_png(
                 state.current_barcode_type = bc_type
                 if bc_type == "QRCODE":
                     tail = cmd.split(",")
-                    state.qr_magnification = int(tail[2]) if len(tail) > 2 and tail[2].isdigit() else 0
+                    state.qr_magnification = (
+                        int(tail[2]) if len(tail) > 2 and tail[2].isdigit() else 0
+                    )
                 state.barcode_height = _parse_barcode_command(cmd)
                 break
         else:
@@ -299,13 +306,17 @@ def render_zpl_to_png(
                     )
                     if bc_img:
                         if state.current_barcode_type == "QRCODE" and state.qr_magnification:
-                            factor = state.qr_magnification / (2*state.barcode.module_width)
-                            side = max(1, round(bc_img.width*factor))
+                            factor = state.qr_magnification / (2 * state.barcode.module_width)
+                            side = max(1, round(bc_img.width * factor))
                             bc_img = bc_img.resize((side, side), Image.Resampling.NEAREST)
                         elif state.current_barcode_type in ("CODE128", "CODE39"):
-                            bc_img = bc_img.resize((max(1,bc_img.width//2), state.barcode_height),
-                                                   Image.Resampling.NEAREST)
-                        if warnings is not None and (state.x+bc_img.width > width or state.y+bc_img.height > height):
+                            bc_img = bc_img.resize(
+                                (max(1, bc_img.width // 2), state.barcode_height),
+                                Image.Resampling.NEAREST,
+                            )
+                        if warnings is not None and (
+                            state.x + bc_img.width > width or state.y + bc_img.height > height
+                        ):
                             warnings.append("A barcode may extend past the artwork")
                         img.paste(
                             bc_img, (state.x, state.y), bc_img if bc_img.mode == "RGBA" else None

@@ -12,9 +12,9 @@ from cli_core_yo import ccyo_out
 from cli_core_yo.runtime import get_context
 
 from zebra_day.cli._commands import FORWARD, REQUIRED_JSON, register_group_commands
-from zebra_day.settings import ZebraDaySettings
 from zebra_day.cli.daycog_config import load_daycog_contract
 from zebra_day.origins import login_origin
+from zebra_day.settings import ZebraDaySettings
 
 if TYPE_CHECKING:
     from cli_core_yo.registry import CommandRegistry
@@ -132,7 +132,9 @@ def daycog_passthrough(
     else:
         config = Path(os.environ.get("ZEBRA_DAY_DAYCOG_CONFIG_PATH", ""))
         if not config.is_absolute():
-            raise typer.BadParameter("Supply --config to daycog or set ZEBRA_DAY_DAYCOG_CONFIG_PATH")
+            raise typer.BadParameter(
+                "Supply --config to daycog or set ZEBRA_DAY_DAYCOG_CONFIG_PATH"
+            )
         forwarded = ["--config", str(config), *args]
     status = subprocess.run(["daycog", *forwarded]).returncode
     if status:

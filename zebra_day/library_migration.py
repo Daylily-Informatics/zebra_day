@@ -1,4 +1,5 @@
 """Copy a reviewed source into lab-owned versions without modifying the original."""
+
 from __future__ import annotations
 
 import base64
@@ -6,16 +7,17 @@ import io
 import re
 from typing import Literal
 
+from daylily_tapdb.revisions import RevisionConflict
 from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field
-from daylily_tapdb.revisions import RevisionConflict
 
 from zebra_day import label_library as labels
 from zebra_day.fleet_access import policy
 from zebra_day.fleet_store import properties, store
 
 GRAPHIC = re.compile(
-    r"\^XG\s*((?:[A-Z]:)?[A-Z0-9_.-]+)(?:,([1-9]|10)?(?:,([1-9]|10)?)?)?\s*(?=\^FS)", re.I)
+    r"\^XG\s*((?:[A-Z]:)?[A-Z0-9_.-]+)(?:,([1-9]|10)?(?:,([1-9]|10)?)?)?\s*(?=\^FS)", re.I
+)
 DEPENDENCY = re.compile(r"\^(?:XG|XF|A@|CW|IL|IM|DF)|~(?:DG|DB|DT|DU|DY)", re.I)
 
 
@@ -54,15 +56,20 @@ def _embed(match, graphics):
         rgba = image.convert("RGBA")
         solid = Image.new("RGB", rgba.size, "white")
         solid.paste(rgba, mask=rgba.getchannel("A"))
-        bitmap = ImageOps.invert(solid.convert("L")).convert("1").resize((w, h), Image.Resampling.NEAREST)
+        bitmap = (
+            ImageOps.invert(solid.convert("L"))
+            .convert("1")
+            .resize((w, h), Image.Resampling.NEAREST)
+        )
         data = bitmap.tobytes()
-        return f"^GFA,{len(data)},{len(data)},{(w+7)//8},{data.hex().upper()}"
+        return f"^GFA,{len(data)},{len(data)},{(w + 7) // 8},{data.hex().upper()}"
 
 
 def inventory(client, lab):
     access = _access(client, lab)
     templates = {t["template_name"]: t for t in client.list_template_records()}
     profiles = {p["profile_name"]: p for p in client.list_label_profiles()}
+
     def target(key):
         profile = profiles.get(key)
         return (profile.get("template_name") or key).strip() if profile else key
@@ -76,8 +83,13 @@ def inventory(client, lab):
         if default:
             keys.add(default)
         references.update(keys)
-        defaults.append({"printer": printer.printer_name or printer.printer_id,
-                         "default": default, "profiles": sorted(keys)})
+        defaults.append(
+            {
+                "printer": printer.printer_name or printer.printer_id,
+                "default": default,
+                "profiles": sorted(keys),
+            }
+        )
     entries, routes = [], {}
     with store(client) as db:
         for name in sorted(references):
@@ -90,8 +102,12 @@ def inventory(client, lab):
                 if selected:
                     version = properties(selected)
                     origin = version.get("origin") or {}
-                    if (origin.get("kind") == "existing" and origin.get("name") == source
-                            and origin.get("revision") == templates.get(source, {}).get("record_revision")):
+                    if (
+                        origin.get("kind") == "existing"
+                        and origin.get("name") == source
+                        and origin.get("revision")
+                        == templates.get(source, {}).get("record_revision")
+                    ):
                         status = "Active"
                     else:
                         status = "Review active source"
@@ -100,11 +116,18 @@ def inventory(client, lab):
             routes[name] = {"source": source, "status": status}
         for name, row in templates.items():
             graphics, unresolved = _dependencies(row["zpl_content"])
-            entries.append({"name": name, "revision": row["record_revision"],
-                            "profiles": {k: p["record_revision"] for k, p in profiles.items()
-                                         if target(k) == name},
-                            "graphics": graphics, "unresolved": unresolved,
-                            "shadowed": target(name) != name})
+            entries.append(
+                {
+                    "name": name,
+                    "revision": row["record_revision"],
+                    "profiles": {
+                        k: p["record_revision"] for k, p in profiles.items() if target(k) == name
+                    },
+                    "graphics": graphics,
+                    "unresolved": unresolved,
+                    "shadowed": target(name) != name,
+                }
+            )
     return {"templates": entries, "routes": routes, "printers": defaults}
 
 
@@ -118,18 +141,37 @@ def import_source(client, lab, body: ImportSource):
     source = original["zpl_content"]
     names, missing = _dependencies(source)
     if missing:
-        raise ValueError("Resolve external dependencies in the source before importing " + ", ".join(missing))
+        raise ValueError(
+            "Resolve external dependencies in the source before importing " + ", ".join(missing)
+        )
     if sorted(body.graphics) != names:
         raise ValueError("Provide a PNG for every referenced graphic")
     try:
         source = GRAPHIC.sub(lambda m: _embed(m, body.graphics), source)
     except (OSError, ValueError) as error:
         raise ValueError("Use a valid PNG export of the referenced graphic") from error
-    art = labels.Artwork(name=body.destination, mode="zpl", source=source, width=body.width,
-                         height=body.height, density=body.density)
-    return labels.save(client, lab, art, previous=body.previous, migration=body, origin={
-        "kind": "existing", "name": body.name, "revision": body.revision,
-        "profiles": body.profiles, "graphics": names})
+    art = labels.Artwork(
+        name=body.destination,
+        mode="zpl",
+        source=source,
+        width=body.width,
+        height=body.height,
+        density=body.density,
+    )
+    return labels.save(
+        client,
+        lab,
+        art,
+        previous=body.previous,
+        migration=body,
+        origin={
+            "kind": "existing",
+            "name": body.name,
+            "revision": body.revision,
+            "profiles": body.profiles,
+            "graphics": names,
+        },
+    )
 
 
 def bind(db, lab, access, design, edition, body):

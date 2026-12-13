@@ -240,7 +240,9 @@ def restart(
     if _running_pid(settings):
         stop()
         time.sleep(1)
-    start(port=port, host=host, ssl=ssl, cert=cert, key=key, background=True, reload=False, auth=None)
+    start(
+        port=port, host=host, ssl=ssl, cert=cert, key=key, background=True, reload=False, auth=None
+    )
 
 
 def status() -> None:

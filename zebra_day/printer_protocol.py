@@ -102,9 +102,14 @@ def discover_printers(
         )
 
     from ipaddress import IPv4Network
+
     network = IPv4Network(f"{ip_stub}.0/24")
-    return probe_targets([str(ip) for ip in network.hosts()], scan_wait=scan_wait,
-                         scan_http_port=scan_http_port, progress_callback=progress_callback)
+    return probe_targets(
+        [str(ip) for ip in network.hosts()],
+        scan_wait=scan_wait,
+        scan_http_port=scan_http_port,
+        progress_callback=progress_callback,
+    )
 
 
 def probe_targets(addresses, *, scan_wait, scan_http_port=None, progress_callback=None):

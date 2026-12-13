@@ -28,7 +28,10 @@ def _require_absolute_path(value: str, *, label: str) -> Path:
 
 
 def _run_tapdb(
-    settings: ZebraDaySettings, args: list[str], *, initializing: bool = False,
+    settings: ZebraDaySettings,
+    args: list[str],
+    *,
+    initializing: bool = False,
 ) -> None:
     tapdb_config_path = _require_absolute_path(
         str(settings.tapdb_config_path),
@@ -50,8 +53,10 @@ def _run_tapdb(
     env["TAPDB_DOMAIN_REGISTRY_PATH"] = str(domain_registry_path)
     env["TAPDB_PREFIX_REGISTRY_PATH"] = str(prefix_registry_path)
     namespace = [
-        "--client-id", settings.tapdb_client_id,
-        "--database-name", settings.tapdb_database_name,
+        "--client-id",
+        settings.tapdb_client_id,
+        "--database-name",
+        settings.tapdb_database_name,
     ]
     attribution = get_context().invocation.get("attribution")
     result = subprocess.run(
@@ -73,32 +78,53 @@ def init_local(
     issuance_profile_json: str = typer.Option(..., "--issuance-profile-json"),
     runtime_user: str = typer.Option(..., "--runtime-user"),
     operator_user: str = typer.Option(..., "--operator-user"),
-    tenant_id: str = typer.Option(..., "--tenant-id", help="Fixed tenant UUID or empty for global-only"),
+    tenant_id: str = typer.Option(
+        ..., "--tenant-id", help="Fixed tenant UUID or empty for global-only"
+    ),
     allow_global_claims: bool = typer.Option(..., "--allow-global-claims/--no-allow-global-claims"),
-    governance_authorization_json: str | None = typer.Option(None, "--governance-authorization-json"),
+    governance_authorization_json: str | None = typer.Option(
+        None, "--governance-authorization-json"
+    ),
 ) -> None:
     """Initialize a new local target using TapDB's explicit issuance and access policy."""
     settings = ZebraDaySettings.from_context()
     settings.tapdb_config_path.parent.mkdir(parents=True, exist_ok=True)
     args = [
-        "db-config", "init",
-        "--client-id", settings.tapdb_client_id,
-        "--database-name", settings.tapdb_database_name,
-        "--schema-name", settings.tapdb_schema_name,
-        "--owner-repo-name", settings.tapdb_owner_repo_name,
-        "--domain-code", settings.tapdb_domain_code,
-        "--domain-registry-path", str(settings.tapdb_domain_registry_path),
-        "--prefix-ownership-registry-path", str(settings.tapdb_prefix_ownership_registry_path),
-        "--issuance-profile-json", issuance_profile_json,
-        "--engine-type", "local",
-        "--host", "localhost",
-        "--port", str(settings.tapdb_local_db_port),
-        "--ui-port", str(settings.tapdb_local_ui_port),
-        "--user", runtime_user,
-        "--operator-user", operator_user,
-        "--tenant-id", tenant_id,
+        "db-config",
+        "init",
+        "--client-id",
+        settings.tapdb_client_id,
+        "--database-name",
+        settings.tapdb_database_name,
+        "--schema-name",
+        settings.tapdb_schema_name,
+        "--owner-repo-name",
+        settings.tapdb_owner_repo_name,
+        "--domain-code",
+        settings.tapdb_domain_code,
+        "--domain-registry-path",
+        str(settings.tapdb_domain_registry_path),
+        "--prefix-ownership-registry-path",
+        str(settings.tapdb_prefix_ownership_registry_path),
+        "--issuance-profile-json",
+        issuance_profile_json,
+        "--engine-type",
+        "local",
+        "--host",
+        "localhost",
+        "--port",
+        str(settings.tapdb_local_db_port),
+        "--ui-port",
+        str(settings.tapdb_local_ui_port),
+        "--user",
+        runtime_user,
+        "--operator-user",
+        operator_user,
+        "--tenant-id",
+        tenant_id,
         "--allow-global-claims" if allow_global_claims else "--no-allow-global-claims",
-        "--database", settings.tapdb_physical_database,
+        "--database",
+        settings.tapdb_physical_database,
     ]
     if governance_authorization_json is not None:
         args.extend(["--governance-authorization-json", governance_authorization_json])
@@ -167,7 +193,9 @@ def register(registry: CommandRegistry, spec: CliSpec) -> None:
     _ = spec
     registry.add_group("tapdb", help_text="TapDB lifecycle wrappers")
     registry.add_command(
-        "tapdb", "init-local", init_local,
+        "tapdb",
+        "init-local",
+        init_local,
         help_text="Create a new local TapDB target from the selected service configuration.",
         policy=REQUIRED_MUTATING,
     )

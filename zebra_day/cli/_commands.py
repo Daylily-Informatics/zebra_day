@@ -25,7 +25,9 @@ EXEMPT_MUTATING_INTERACTIVE = CommandPolicy(
     runtime_guard="exempt",
 )
 
-REQUIRED = CommandPolicy(mutates_state=False, runtime_guard="required", prereq_tags={ZEBRA_RUNTIME_TAG})
+REQUIRED = CommandPolicy(
+    mutates_state=False, runtime_guard="required", prereq_tags={ZEBRA_RUNTIME_TAG}
+)
 REQUIRED_JSON = CommandPolicy(
     mutates_state=False,
     supports_json=True,
@@ -63,8 +65,12 @@ REQUIRED_MUTATING_LONG_RUNNING = CommandPolicy(
 )
 
 COLLECT = CommandPolicy(
-    mutates_state=True, supports_json=True, supports_jsonl=True, long_running=True,
-    runtime_guard="required", prereq_tags={ZEBRA_RUNTIME_TAG},
+    mutates_state=True,
+    supports_json=True,
+    supports_jsonl=True,
+    long_running=True,
+    runtime_guard="required",
+    prereq_tags={ZEBRA_RUNTIME_TAG},
 )
 FORWARD = CommandPolicy(
     mutates_state=True, forward_args=True, runtime_guard="required", prereq_tags={ZEBRA_RUNTIME_TAG}

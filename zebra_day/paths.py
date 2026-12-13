@@ -12,7 +12,9 @@ APP_NAME = "zebra_day"
 def sanitize_deployment_code(value: str | None) -> str:
     """Reject a malformed selector instead of turning it into a different name."""
     if not value or not re.fullmatch(r"[A-Za-z0-9-]{2,24}", value):
-        raise RuntimeError("Set ZEBRA_DAY_DEPLOYMENT_CODE to a deployment name (2–24 letters, digits or hyphens)")
+        raise RuntimeError(
+            "Set ZEBRA_DAY_DEPLOYMENT_CODE to a deployment name (2–24 letters, digits or hyphens)"
+        )
     return value
 
 

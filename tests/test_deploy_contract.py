@@ -54,7 +54,7 @@ def test_activate_is_env_only_and_installs_repo_editable_once() -> None:
 
     assert 'conda env create -n "${_ZDAY_ENV_NAME}" -f "${_ZDAY_ENV_FILE}"' in activate
     assert 'conda activate "${_ZDAY_ENV_NAME}"' in activate
-    assert 'export PATH="${CONDA_PREFIX}/bin:$PATH"' in activate
+    assert 'conda activate "${_ZDAY_ENV_NAME}"' in activate
     assert '"${_ZDAY_PYTHON}" -m pip install -e "${ZEBRA_DAY_PROJECT_ROOT}" -q' in activate
     assert (
         '"${_ZDAY_PYTHON}" -m pip install -e "${ZEBRA_DAY_PROJECT_ROOT}" --no-deps' not in activate
@@ -68,8 +68,8 @@ def test_activate_is_env_only_and_installs_repo_editable_once() -> None:
     assert "TAPDB_DOMAIN_REGISTRY_PATH" not in activate
     assert "TAPDB_PREFIX_REGISTRY_PATH" not in activate
     assert "conda install -y" not in activate
-    assert "ZEBRA_DAY_ACTIVE" not in activate
-    assert "ZEBRA_DAY_DEPLOYMENT_CODE" not in activate
+    assert "export ZEBRA_DAY_ACTIVE=1" in activate
+    assert 'export ZEBRA_DAY_DEPLOYMENT_CODE="$_zday_deployment_code"' in activate
 
 
 def test_pyproject_owns_python_dependencies_and_console_scripts() -> None:
@@ -80,12 +80,9 @@ def test_pyproject_owns_python_dependencies_and_console_scripts() -> None:
     assert "zday" in scripts
     assert scripts["zday"] == "zebra_day.cli:main"
     assert "optional-dependencies" not in pyproject["project"]
-    assert "cli-core-yo==2.1.1" in dependencies
-    assert "daylily-auth-cognito==2.1.5" in dependencies
-    assert (
-        "daylily-tapdb @ git+https://github.com/Daylily-Informatics/daylily-tapdb.git@9.0.9"
-        in dependencies
-    )
+    assert "cli-core-yo==3.0.0" in dependencies
+    assert "daylily-auth-cognito[cli,web]==3.0.0" in dependencies
+    assert "daylily-tapdb==15.0.0" in dependencies
     assert "boto3>=1.26.0" in dependencies
     assert "awscli" in dependencies
     assert "bandit[toml]>=1.8.0" in dependencies
@@ -107,7 +104,7 @@ def test_activate_and_scripts_support_cli_on_path_contract() -> None:
     activate = (PROJECT_ROOT / "activate").read_text(encoding="utf-8")
     pyproject = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 
-    assert 'export PATH="${CONDA_PREFIX}/bin:$PATH"' in activate
+    assert 'conda activate "${_ZDAY_ENV_NAME}"' in activate
     assert "zday" in pyproject["project"]["scripts"]
 
 

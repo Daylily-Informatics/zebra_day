@@ -241,6 +241,7 @@ def create_app(
     @app.get("/health")
     def health(request: Request):
         from zebra_day.monitoring import snapshot
+
         fleet = None
         if getattr(request.state, "auth_mode", "") == "fleet_observer":
             try:

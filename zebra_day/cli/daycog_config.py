@@ -12,7 +12,9 @@ def load_daycog_contract() -> dict[str, str]:
 
     path = Path(os.environ.get("ZEBRA_DAY_DAYCOG_CONFIG_PATH", "").strip())
     if not path.is_absolute():
-        raise ValueError("Set ZEBRA_DAY_DAYCOG_CONFIG_PATH to an absolute daycog configuration file")
+        raise ValueError(
+            "Set ZEBRA_DAY_DAYCOG_CONFIG_PATH to an absolute daycog configuration file"
+        )
     cfg = CognitoConfig.from_file(path)
     if not cfg.cognito_domain:
         raise ValueError("The selected daycog file requires COGNITO_DOMAIN")

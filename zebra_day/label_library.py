@@ -1,4 +1,5 @@
 """Immutable private designs and per-lab activation. Artwork coordinates are millimeters."""
+
 from __future__ import annotations
 
 import base64
@@ -9,9 +10,10 @@ from datetime import datetime, timezone
 from functools import cache
 from importlib.resources import files
 from typing import Literal
+
+from daylily_tapdb.revisions import RevisionConflict
 from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from daylily_tapdb.revisions import RevisionConflict
 
 from zebra_day.fleet_access import policy
 from zebra_day.fleet_store import lock, properties, store
@@ -67,25 +69,28 @@ class Artwork(BaseModel):
             x, y, w, h = [round(v * density) for v in (item.x, item.y, item.w, item.h)]
             lines.append(f"^FO{x},{y}")
             if item.kind == "text":
-                cmd = f"^A0N,{h},{max(1,round(h*.62))}^FB{w},1,0,L^FD{item.text}"
+                cmd = f"^A0N,{h},{max(1, round(h * 0.62))}^FB{w},1,0,L^FD{item.text}"
             elif item.kind == "barcode":
-                cmd = f"^BY{max(1,round(density/6))}^BCN,{h},N,N,N^FD{item.text}"
+                cmd = f"^BY{max(1, round(density / 6))}^BCN,{h},N,N,N^FD{item.text}"
             elif item.kind == "qr":
-                cmd = f"^BQN,2,{max(1,min(10,min(w,h)//25))}^FDLA,{item.text}"
+                cmd = f"^BQN,2,{max(1, min(10, min(w, h) // 25))}^FDLA,{item.text}"
             elif item.kind in ("box", "line"):
-                thickness = h if item.kind == "line" else max(1, round(density/5))
+                thickness = h if item.kind == "line" else max(1, round(density / 5))
                 cmd = f"^GB{w},{h},{thickness}"
             else:
                 content = item.image.removeprefix("data:image/png;base64,")
-                with Image.open(io.BytesIO(base64.b64decode(content, validate=True)), formats=["PNG"]) as image:
+                with Image.open(
+                    io.BytesIO(base64.b64decode(content, validate=True)), formats=["PNG"]
+                ) as image:
                     bitmap = ImageOps.invert(image.convert("L").resize((w, h))).convert("1")
                     data = bitmap.tobytes()
-                    cmd = f"^GFA,{len(data)},{len(data)},{(w+7)//8},{data.hex().upper()}"
+                    cmd = f"^GFA,{len(data)},{len(data)},{(w + 7) // 8},{data.hex().upper()}"
             lines.append(cmd + "^FS")
         return "\n".join([*lines, "^XZ"])
 
     def render(self, density, fields):
         source = self.compile(density)
+
         def substitute(match):
             name = match[1]
             if name not in fields:
@@ -94,6 +99,7 @@ class Artwork(BaseModel):
             if re.search(r"[\^~\x00-\x1f]", value):
                 raise ValueError(f"Invalid control characters in {name}")
             return value
+
         return FIELD.sub(substitute, source)
 
 
@@ -131,8 +137,11 @@ def _visible(db, lab, access):
 def _named(db, lab, access, name):
     visible = _visible(db, lab, access)
     matched = [d for d in visible if d.name.split("/", 1)[1] == name]
-    binding = db.children(db.lab(lab), "binds_profile", "profile-binding").filter(
-        db.model.name == lab + "/" + name).one_or_none()
+    binding = (
+        db.children(db.lab(lab), "binds_profile", "profile-binding")
+        .filter(db.model.name == lab + "/" + name)
+        .one_or_none()
+    )
     if binding:
         design = db.parents(binding, "routes_to_design", "design").one()
         if design not in visible:
@@ -143,8 +152,11 @@ def _named(db, lab, access, name):
 
 
 def _editions(db, design):
-    return sorted(db.children(design, "has_edition", "edition").all(),
-                  key=lambda r: properties(r)["number"], reverse=True)
+    return sorted(
+        db.children(design, "has_edition", "edition").all(),
+        key=lambda r: properties(r)["number"],
+        reverse=True,
+    )
 
 
 def _choice(db, lab, design):
@@ -159,8 +171,11 @@ def _choice(db, lab, design):
 
 def _activate(db, lab, version, actor):
     lock(db.db, "activate/" + lab)
-    return db.create("activation", {"at": datetime.now(timezone.utc).isoformat(), "by": actor},
-                     parents=[(db.lab(lab), "activated"), (version, "uses_edition")])
+    return db.create(
+        "activation",
+        {"at": datetime.now(timezone.utc).isoformat(), "by": actor},
+        parents=[(db.lab(lab), "activated"), (version, "uses_edition")],
+    )
 
 
 def library(client, lab):
@@ -175,10 +190,16 @@ def library(client, lab):
             if not versions:
                 continue
             owner = db.parents(design, "owns_design", "lab").one().name
-            result.append({"name": design.name.split("/", 1)[1], "id": design.euid,
-                           "home": owner, "active": active.euid if active else None,
-                           "activation": event.euid if event else None,
-                           "versions": [{"id": v.euid, **properties(v)} for v in versions]})
+            result.append(
+                {
+                    "name": design.name.split("/", 1)[1],
+                    "id": design.euid,
+                    "home": owner,
+                    "active": active.euid if active else None,
+                    "activation": event.euid if event else None,
+                    "versions": [{"id": v.euid, **properties(v)} for v in versions],
+                }
+            )
         return result
 
 
@@ -208,16 +229,29 @@ def save(client, lab, art: Artwork, *, previous=None, activate=False, origin=Non
         else:
             if previous:
                 raise RevisionConflict("The original design is no longer shared with this lab")
-            design = db.create("design", {"owner": access.key}, name=lab + "/" + art.name,
-                               parents=[(db.lab(lab), "owns_design")])
+            design = db.create(
+                "design",
+                {"owner": access.key},
+                name=lab + "/" + art.name,
+                parents=[(db.lab(lab), "owns_design")],
+            )
             number = 1
         # Compile now so invalid embedded graphics cannot enter an active version.
         art.compile(art.density)
-        edition = db.create("edition", {"art": art.model_dump(), "number": number,
-                            "by": access.key, "at": datetime.now(timezone.utc).isoformat(),
-                            "origin": origin}, parents=[(design, "has_edition")])
+        edition = db.create(
+            "edition",
+            {
+                "art": art.model_dump(),
+                "number": number,
+                "by": access.key,
+                "at": datetime.now(timezone.utc).isoformat(),
+                "origin": origin,
+            },
+            parents=[(design, "has_edition")],
+        )
         if migration is not None:
             from zebra_day.library_migration import bind
+
             bind(db, lab, access, design, edition, migration)
         if activate:
             _activate(db, lab, edition, access.key)
@@ -228,9 +262,14 @@ def import_public(client, lab, key, previous, activate, *, revision):
     entry = catalogue().get(key)
     if not entry or entry["revision"] != revision:
         raise RevisionConflict("The public label changed. Reopen its preview before importing.")
-    return save(client, lab, Artwork.model_validate(entry["art"]), previous=previous,
-                activate=activate, origin={"key": key, "revision": entry["revision"],
-                                           "license": entry["license"]})
+    return save(
+        client,
+        lab,
+        Artwork.model_validate(entry["art"]),
+        previous=previous,
+        activate=activate,
+        origin={"key": key, "revision": entry["revision"], "license": entry["license"]},
+    )
 
 
 def activate_version(client, lab, edition):
@@ -255,8 +294,9 @@ def share_design(client, lab, uid, recipient, enabled):
         design = db.by_id("design", uid)
         if db.parents(design, "owns_design", "lab").one().name != lab:
             raise PermissionError("Share from the owning lab")
-        if enabled and any(d.uid != design.uid for d in _named(
-                db, recipient, access, design.name.split("/", 1)[1])):
+        if enabled and any(
+            d.uid != design.uid for d in _named(db, recipient, access, design.name.split("/", 1)[1])
+        ):
             raise ValueError("Target lab already has a design with this name")
         db.share(design, recipient, enabled)
 
@@ -276,7 +316,14 @@ def resolve(client, lab, name, density, fields):
             raise ValueError("Read the printer first to determine head density")
         if (properties(edition).get("origin") or {}).get("kind") == "existing":
             from zebra_day.printer_protocol import template_fields
+
             fields = template_fields(name, fields)
-        return art.render(density, fields), {"name": art.name, "version": edition.euid, "activation": event.euid,
-                                           "number": properties(edition)["number"],
-                                           "width": art.width, "height": art.height, "density": density}
+        return art.render(density, fields), {
+            "name": art.name,
+            "version": edition.euid,
+            "activation": event.euid,
+            "number": properties(edition)["number"],
+            "width": art.width,
+            "height": art.height,
+            "density": density,
+        }
