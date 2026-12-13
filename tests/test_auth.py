@@ -371,59 +371,44 @@ def test_build_logout_url_uses_callback_uri_for_managed_login(monkeypatch):
     assert captured["logout_uri"] == "https://localhost:8118/login"
 
 
-def test_load_daycog_contract_prefers_process_env_and_keeps_bare_host(monkeypatch):
-    monkeypatch.setenv("COGNITO_REGION", "us-west-2")
-    monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-123")
-    monkeypatch.setenv("COGNITO_APP_CLIENT_ID", "client-123")
-    monkeypatch.setenv("COGNITO_DOMAIN", "example.auth.us-west-2.amazoncognito.com")
-    monkeypatch.setattr(
-        auth,
-        "_load_daycog_file_values",
-        lambda: (_ for _ in ()).throw(AssertionError("daycog config file should not be read")),
+def test_load_daycog_contract_uses_explicit_file(monkeypatch, tmp_path):
+    from zebra_day.cli.daycog_config import load_daycog_contract
+
+    config = tmp_path / "daycog.yaml"
+    config.write_text(
+        "COGNITO_REGION: us-west-2\nCOGNITO_USER_POOL_ID: pool-123\n"
+        "COGNITO_APP_CLIENT_ID: client-123\nCOGNITO_DOMAIN: example.auth.us-west-2.amazoncognito.com\n",
+        encoding="utf-8",
     )
-
-    contract = auth.load_daycog_contract()
-
+    monkeypatch.setenv("ZEBRA_DAY_DAYCOG_CONFIG_PATH", str(config))
+    monkeypatch.setenv("COGNITO_REGION", "us-east-1")
+    contract = load_daycog_contract()
     assert contract["cognito_domain"] == "example.auth.us-west-2.amazoncognito.com"
     assert contract["region"] == "us-west-2"
     assert contract["user_pool_id"] == "pool-123"
     assert contract["app_client_id"] == "client-123"
 
 
-def test_load_daycog_contract_rejects_schemeful_domain(monkeypatch):
-    monkeypatch.setenv("COGNITO_REGION", "us-west-2")
-    monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-123")
-    monkeypatch.setenv("COGNITO_APP_CLIENT_ID", "client-123")
-    monkeypatch.setenv("COGNITO_DOMAIN", "https://example.auth.us-west-2.amazoncognito.com")
-    monkeypatch.setattr(
-        auth,
-        "_load_daycog_file_values",
-        lambda: (_ for _ in ()).throw(AssertionError("daycog config file should not be read")),
-    )
+def test_load_daycog_contract_rejects_schemeful_domain(monkeypatch, tmp_path):
+    from zebra_day.cli.daycog_config import load_daycog_contract
 
+    config = tmp_path / "daycog.yaml"
+    config.write_text(
+        "COGNITO_REGION: us-west-2\nCOGNITO_USER_POOL_ID: pool-123\n"
+        "COGNITO_APP_CLIENT_ID: client-123\nCOGNITO_DOMAIN: https://example.auth.us-west-2.amazoncognito.com\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ZEBRA_DAY_DAYCOG_CONFIG_PATH", str(config))
     with pytest.raises(ValueError, match="bare host"):
-        auth.load_daycog_contract()
+        load_daycog_contract()
 
 
-def test_load_daycog_contract_falls_back_to_daycog_config_file_with_bare_host(monkeypatch):
-    monkeypatch.delenv("COGNITO_REGION", raising=False)
-    monkeypatch.delenv("COGNITO_USER_POOL_ID", raising=False)
-    monkeypatch.delenv("COGNITO_APP_CLIENT_ID", raising=False)
-    monkeypatch.delenv("COGNITO_DOMAIN", raising=False)
-    monkeypatch.setattr(
-        auth,
-        "_load_daycog_file_values",
-        lambda: {
-            "COGNITO_REGION": "us-west-2",
-            "COGNITO_USER_POOL_ID": "pool-123",
-            "COGNITO_APP_CLIENT_ID": "client-123",
-            "COGNITO_DOMAIN": "example.auth.us-west-2.amazoncognito.com",
-        },
-    )
+def test_load_daycog_contract_requires_explicit_file(monkeypatch):
+    from zebra_day.cli.daycog_config import load_daycog_contract
 
-    contract = auth.load_daycog_contract()
-
-    assert contract["cognito_domain"] == "example.auth.us-west-2.amazoncognito.com"
+    monkeypatch.delenv("ZEBRA_DAY_DAYCOG_CONFIG_PATH", raising=False)
+    with pytest.raises(ValueError, match="ZEBRA_DAY_DAYCOG_CONFIG_PATH"):
+        load_daycog_contract()
 
 
 def test_setup_cognito_auth_uses_runtime_settings_without_daycog(monkeypatch, tmp_path):
@@ -435,8 +420,7 @@ def test_setup_cognito_auth_uses_runtime_settings_without_daycog(monkeypatch, tm
     monkeypatch.setenv("COGNITO_DOMAIN", "example.auth.us-west-2.amazoncognito.com")
     monkeypatch.setenv("ZEBRA_DAY_PUBLIC_BASE_URL", "https://zebra.example.test")
     monkeypatch.setattr(
-        auth,
-        "load_daycog_contract",
+        "zebra_day.cli.daycog_config.load_daycog_contract",
         lambda: (_ for _ in ()).throw(AssertionError("runtime must not load daycog")),
     )
     settings = ZebraDaySettings.from_context()

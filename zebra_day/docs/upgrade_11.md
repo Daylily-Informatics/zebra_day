@@ -57,7 +57,7 @@ Use the operator's real values for the variables above. `ACTOR_FILE` names an ab
 
 ### Child commands
 
-The TapDB wrapper carries the configured database, client and any supplied attribution into its child process. For a single daycog command, pass its own `--config` first after the separator. For Cognito administration across commands, set `ZEBRA_DAY_DAYCOG_CONFIG_PATH` to one absolute daycog YAML file. Its pool, client, region and domain must describe the intended deployment. User administration also needs an explicit named AWS profile in that file. Keep the Zebra and daycog configuration files separate.
+The TapDB wrapper carries the configured database, client and any supplied attribution into its child process. For a single daycog command, pass its own `--config` first after the separator. For Cognito administration across commands, set `ZEBRA_DAY_DAYCOG_CONFIG_PATH` to one absolute daycog YAML file. Its pool, client, region and domain must describe the intended deployment. User administration also needs an explicit named AWS profile in that file. Keep the Zebra and daycog configuration files separate. For `zday cognito bind`, set `ZEBRA_DAY_PUBLIC_BASE_URL` to the registered HTTPS origin. The command prints your callback and logout URLs without changing Cognito.
 
 ```bash
 zday --config "$SERVICE_YAML" tapdb db -- status

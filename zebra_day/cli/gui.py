@@ -24,7 +24,6 @@ from zebra_day.cli._commands import (
 )
 from zebra_day.client import ZebraDayClient
 from zebra_day.settings import ZebraDaySettings
-from zebra_day.web.auth import setup_cognito_auth
 
 if TYPE_CHECKING:
     from cli_core_yo.registry import CommandRegistry
@@ -89,8 +88,10 @@ def _running_pid(settings: ZebraDaySettings) -> int | None:
 
 
 def _ensure_runtime_ready(settings: ZebraDaySettings, auth_mode: str) -> None:
-    ZebraDayClient(settings)
+    ZebraDayClient(settings).close()
     if auth_mode == "cognito":
+        from zebra_day.web.auth import setup_cognito_auth
+
         setup_cognito_auth(None, settings)
 
 

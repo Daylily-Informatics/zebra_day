@@ -13,7 +13,8 @@ from cli_core_yo.runtime import get_context
 
 from zebra_day.cli._commands import FORWARD, REQUIRED_JSON, register_group_commands
 from zebra_day.settings import ZebraDaySettings
-from zebra_day.web.auth import load_daycog_contract, runtime_public_base_url
+from zebra_day.cli.daycog_config import load_daycog_contract
+from zebra_day.origins import login_origin
 
 if TYPE_CHECKING:
     from cli_core_yo.registry import CommandRegistry
@@ -21,11 +22,11 @@ if TYPE_CHECKING:
 
 
 def _runtime_callback_url(settings: ZebraDaySettings) -> str:
-    return f"{runtime_public_base_url(settings)}{settings.callback_path}"
+    return f"{login_origin()}{settings.callback_path}"
 
 
-def _runtime_logout_url(settings: ZebraDaySettings) -> str:
-    return f"{runtime_public_base_url(settings)}/login"
+def _runtime_logout_url() -> str:
+    return f"{login_origin()}/login"
 
 
 def _status_payload(settings: ZebraDaySettings) -> dict[str, Any]:
@@ -35,7 +36,7 @@ def _status_payload(settings: ZebraDaySettings) -> dict[str, Any]:
         "deployment_code": settings.deployment_code,
         "expected_client_name": "zebra-day",
         "expected_callback_url": _runtime_callback_url(settings),
-        "expected_logout_url": _runtime_logout_url(settings),
+        "expected_logout_url": _runtime_logout_url(),
         "region": contract.get("region", ""),
         "user_pool_id": contract.get("user_pool_id", ""),
         "app_client_id": contract.get("app_client_id", ""),
@@ -70,7 +71,7 @@ def bind() -> None:
     payload = {
         "client_name": "zebra-day",
         "callback_url": _runtime_callback_url(settings),
-        "logout_url": _runtime_logout_url(settings),
+        "logout_url": _runtime_logout_url(),
     }
     if get_context().json_mode:
         ccyo_out.emit_json(payload)

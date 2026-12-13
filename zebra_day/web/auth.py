@@ -14,7 +14,6 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from threading import Thread
 from types import SimpleNamespace
 from typing import Any
@@ -74,7 +73,6 @@ __all__ = [
     "get_cognito_import_error",
     "get_server_instance_id",
     "is_cognito_available",
-    "load_daycog_contract",
     "load_session_principal",
     "setup_cognito_auth",
     "setup_session_auth",
@@ -256,67 +254,8 @@ def get_cognito_import_error() -> str | None:
         return str(exc)
 
 
-def load_daycog_contract() -> dict[str, str]:
-    """Read one selected daycog contract. Never mix account settings from several sources."""
-    from daylily_auth_cognito.cli.config import CognitoConfig
-
-    path = Path(_clean(os.environ.get("ZEBRA_DAY_DAYCOG_CONFIG_PATH")))
-    if not path.is_absolute():
-        raise ValueError("Set ZEBRA_DAY_DAYCOG_CONFIG_PATH to an absolute daycog configuration file")
-    cfg = CognitoConfig.from_file(path)
-    if not cfg.cognito_domain:
-        raise ValueError("The selected daycog file requires COGNITO_DOMAIN")
-    return {
-        "region": cfg.region,
-        "user_pool_id": cfg.user_pool_id,
-        "app_client_id": cfg.app_client_id,
-        "aws_profile": cfg.aws_profile or "",
-        "cognito_domain": cfg.cognito_domain,
-        "client_name": cfg.client_name or "",
-        "callback_url": cfg.callback_url or "",
-        "logout_url": cfg.logout_url or "",
-    }
-
-
 SERVER_INSTANCE_ID = secrets.token_urlsafe(16)
 _PUBLIC_BASE_URL_ENV = "ZEBRA_DAY_PUBLIC_BASE_URL"
-
-
-def recovery_card_origin() -> str:
-    """Cards are opened on another device and need the configured service origin."""
-    from ipaddress import ip_address
-
-    configured = _clean(os.environ.get(_PUBLIC_BASE_URL_ENV))
-    message = f"Set {_PUBLIC_BASE_URL_ENV} to the Zebra Day HTTP or HTTPS origin before exporting recovery cards."
-    try:
-        parts = urlsplit(configured)
-        port = parts.port
-    except ValueError as exc:
-        raise ValueError(message) from exc
-    if (
-        parts.scheme not in {"https", "http"}
-        or not parts.hostname
-        or parts.username is not None
-        or parts.password is not None
-        or port == 0
-        or parts.path not in {"", "/"}
-        or parts.query
-        or parts.fragment
-        or any(char.isspace() for char in configured)
-    ):
-        raise ValueError(message)
-    host = parts.hostname.lower().rstrip(".")
-    if not host or host == "localhost" or host.endswith(".localhost"):
-        raise ValueError(message)
-    try:
-        address = ip_address(host)
-    except ValueError:
-        pass  # Configured DNS names are resolved on the device scanning the card.
-    else:
-        endpoint = getattr(address, "ipv4_mapped", None) or address
-        if endpoint.is_loopback or endpoint.is_unspecified:
-            raise ValueError(message)
-    return f"{parts.scheme}://{parts.netloc}"
 
 
 def get_server_instance_id() -> str:

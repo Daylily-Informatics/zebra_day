@@ -144,7 +144,7 @@ def printers_by_lab(request: Request, lab: str):
 
 def _recovery_card_download(request: Request, lab: str, printer_euid: str | None = None):
     from zebra_day.recovery_cards import recovery_cards_pdf
-    from zebra_day.web.auth import recovery_card_origin
+    from zebra_day.origins import recovery_card_origin
 
     from zebra_day.fleet_access import policy
     policy(_client(request)).require(lab, "manage")
