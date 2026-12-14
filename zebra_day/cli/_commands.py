@@ -26,42 +26,42 @@ EXEMPT_MUTATING_INTERACTIVE = CommandPolicy(
 )
 
 REQUIRED = CommandPolicy(
-    mutates_state=False, runtime_guard="required", prereq_tags={ZEBRA_RUNTIME_TAG}
+    mutates_state=False, runtime_guard="required", prereq_tags=frozenset({ZEBRA_RUNTIME_TAG})
 )
 REQUIRED_JSON = CommandPolicy(
     mutates_state=False,
     supports_json=True,
     runtime_guard="required",
-    prereq_tags={ZEBRA_RUNTIME_TAG},
+    prereq_tags=frozenset({ZEBRA_RUNTIME_TAG}),
 )
 REQUIRED_MUTATING = CommandPolicy(
     mutates_state=True,
     runtime_guard="required",
-    prereq_tags={ZEBRA_RUNTIME_TAG},
+    prereq_tags=frozenset({ZEBRA_RUNTIME_TAG}),
 )
 REQUIRED_MUTATING_JSON = CommandPolicy(
     mutates_state=True,
     supports_json=True,
     runtime_guard="required",
-    prereq_tags={ZEBRA_RUNTIME_TAG},
+    prereq_tags=frozenset({ZEBRA_RUNTIME_TAG}),
 )
 REQUIRED_MUTATING_INTERACTIVE = CommandPolicy(
     mutates_state=True,
     interactive=True,
     runtime_guard="required",
-    prereq_tags={ZEBRA_RUNTIME_TAG},
+    prereq_tags=frozenset({ZEBRA_RUNTIME_TAG}),
 )
 REQUIRED_LONG_RUNNING = CommandPolicy(
     mutates_state=False,
     long_running=True,
     runtime_guard="required",
-    prereq_tags={ZEBRA_RUNTIME_TAG},
+    prereq_tags=frozenset({ZEBRA_RUNTIME_TAG}),
 )
 REQUIRED_MUTATING_LONG_RUNNING = CommandPolicy(
     mutates_state=True,
     long_running=True,
     runtime_guard="required",
-    prereq_tags={ZEBRA_RUNTIME_TAG},
+    prereq_tags=frozenset({ZEBRA_RUNTIME_TAG}),
 )
 
 COLLECT = CommandPolicy(
@@ -70,10 +70,13 @@ COLLECT = CommandPolicy(
     supports_jsonl=True,
     long_running=True,
     runtime_guard="required",
-    prereq_tags={ZEBRA_RUNTIME_TAG},
+    prereq_tags=frozenset({ZEBRA_RUNTIME_TAG}),
 )
 FORWARD = CommandPolicy(
-    mutates_state=True, forward_args=True, runtime_guard="required", prereq_tags={ZEBRA_RUNTIME_TAG}
+    mutates_state=True,
+    forward_args=True,
+    runtime_guard="required",
+    prereq_tags=frozenset({ZEBRA_RUNTIME_TAG}),
 )
 
 CommandDef = tuple[str, Callable[..., Any], CommandPolicy]

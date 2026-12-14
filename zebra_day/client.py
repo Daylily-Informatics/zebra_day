@@ -165,7 +165,7 @@ class PrinterRecord:
 
     @property
     def identity_review(self) -> str:
-        return (self.device_manifest or {}).get("identity_review", "")
+        return str((self.device_manifest or {}).get("identity_review") or "")
 
     def to_payload(self) -> dict[str, Any]:
         return {
@@ -410,7 +410,7 @@ class TapDBFleetRepository(RecoveryRepository):
 
     def _upsert_in_session(
         self, session, *, template_code, subtype, name, payload, bstatus, expected_revision
-    ):
+    ) -> dict[str, Any]:
         from daylily_tapdb.revisions import RevisionConflict
 
         existing = (
@@ -798,8 +798,13 @@ class ZebraDayClient(PrinterRecovery):
         repository: FleetRepository | None = None,
     ) -> None:
         self.settings = settings or ZebraDaySettings.from_context()
-        self._owned_repository = TapDBFleetRepository(self.settings) if repository is None else None
-        self.repository = repository if repository is not None else self._owned_repository
+        self._owned_repository: TapDBFleetRepository | None = None
+        self.repository: FleetRepository | TapDBFleetRepository
+        if repository is None:
+            self._owned_repository = TapDBFleetRepository(self.settings)
+            self.repository = self._owned_repository
+        else:
+            self.repository = repository
 
     def close(self) -> None:
         """Release the engine created for this client. Injected repositories stay caller-owned."""
@@ -1046,7 +1051,7 @@ class ZebraDayClient(PrinterRecovery):
         )
         if job["status"] != "submitted":
             raise RuntimeError(f"Print request {job['job_id']} ended with {job['status']}")
-        return job["rendered_zpl"]
+        return str(job["rendered_zpl"])
 
     def submit_print_job(self, **kwargs: Any) -> str:
         return self.print_label(**kwargs)
@@ -1205,7 +1210,7 @@ class ZebraDayClient(PrinterRecovery):
             raise RuntimeError(
                 f"Printer sync {result['state']}. Next eligible {result.get('next', 'unknown')}"
             )
-        return self.get_printer(printer_euid, lab=lab)
+        return self._registered_device(lab, printer_euid)
 
     def update_printer_metadata(
         self, lab: str, printer_euid: str, *, expected_revision: int, **changes: Any
@@ -1350,15 +1355,17 @@ class ZebraDayApiClient:
 
     def observe_printer(self, lab: str, printer_euid: str, *, capture: bool = False) -> dict:
         path = "configurations" if capture else "media"
-        return self._json("POST", f"/api/v1/labs/{lab}/printers/{printer_euid}/{path}")
+        return dict(self._json("POST", f"/api/v1/labs/{lab}/printers/{printer_euid}/{path}"))
 
     def configurations(self, lab: str, printer_euid: str) -> list[dict]:
-        return self._json("GET", f"/api/v1/labs/{lab}/printers/{printer_euid}/configurations")
+        return list(self._json("GET", f"/api/v1/labs/{lab}/printers/{printer_euid}/configurations"))
 
     def compare_configuration(self, lab: str, printer_euid: str, configuration_euid: str) -> dict:
-        return self._json(
-            "POST",
-            f"/api/v1/labs/{lab}/printers/{printer_euid}/configurations/{configuration_euid}/compare",
+        return dict(
+            self._json(
+                "POST",
+                f"/api/v1/labs/{lab}/printers/{printer_euid}/configurations/{configuration_euid}/compare",
+            )
         )
 
     def operate_printer(
@@ -1369,14 +1376,16 @@ class ZebraDayApiClient:
         request_id,
         configuration_euid: str | None = None,
     ) -> dict:
-        return self._json(
-            "POST",
-            f"/api/v1/labs/{lab}/printers/{printer_euid}/operations",
-            json={
-                "action": action,
-                "request_id": str(request_id),
-                "configuration_euid": configuration_euid,
-            },
+        return dict(
+            self._json(
+                "POST",
+                f"/api/v1/labs/{lab}/printers/{printer_euid}/operations",
+                json={
+                    "action": action,
+                    "request_id": str(request_id),
+                    "configuration_euid": configuration_euid,
+                },
+            )
         )
 
     def update_printer_metadata(

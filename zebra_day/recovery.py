@@ -4,9 +4,13 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import replace
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from zebra_day import hardware
+
+if TYPE_CHECKING:
+    from zebra_day.client import PrinterRecord
 
 SAVED = "has_saved_configuration"
 CONTROL = "has_printer_operation"
@@ -369,6 +373,12 @@ class RecoveryRepository:
 
 
 class PrinterRecovery:
+    if TYPE_CHECKING:
+
+        def get_printer(
+            self, printer_euid: str, lab: str | None = None
+        ) -> PrinterRecord | None: ...
+
     def read_device_metadata(self, lab, euid):
         from zebra_day.device_metadata import read
 
@@ -396,7 +406,7 @@ class PrinterRecovery:
             assign_euid,
         )
 
-    def _registered_device(self, lab, euid):
+    def _registered_device(self, lab, euid) -> PrinterRecord:
         from zebra_day.fleet_access import policy
 
         policy(self).require(lab, "manage")

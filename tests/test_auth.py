@@ -2,17 +2,13 @@
 Tests for the zebra_day authentication module.
 """
 
-import sys
-import threading
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 import yaml
 
 from tests.runtime_config import configured_data, select_config
-from zebra_day.settings import ZebraDaySettings
 from zebra_day.web import auth
 
 
@@ -34,30 +30,6 @@ def _write_explicit_config(tmp_path, deployment: str = "local") -> Path:
     return config_path
 
 
-class TestCognitoAvailability:
-    """Tests for Cognito availability functions."""
-
-    def test_is_cognito_available_returns_bool(self):
-        """Test is_cognito_available returns a boolean."""
-        result = auth.is_cognito_available()
-        assert isinstance(result, bool)
-
-    def test_get_cognito_import_error_returns_string_or_none(self):
-        """Test get_cognito_import_error returns string or None."""
-        result = auth.get_cognito_import_error()
-        assert result is None or isinstance(result, str)
-
-    def test_cognito_available_matches_import_error(self):
-        """Test that availability and import error are consistent."""
-        is_available = auth.is_cognito_available()
-        import_error = auth.get_cognito_import_error()
-
-        if is_available:
-            assert import_error is None
-        else:
-            assert import_error is not None
-
-
 class TestPublicPaths:
     """Tests for PUBLIC_PATHS configuration."""
 
@@ -72,215 +44,6 @@ class TestPublicPaths:
     def test_public_paths_does_not_expose_docs(self):
         """Docs are gated in the modern auth contract."""
         assert "/docs" not in auth.PUBLIC_PATHS
-
-
-class TestSetupCognitoAuth:
-    """Tests for setup_cognito_auth function."""
-
-    def test_setup_cognito_raises_import_error_when_unavailable(self):
-        """Test setup_cognito_auth raises ImportError when daylily-auth-cognito not installed."""
-        if not auth.is_cognito_available():
-            with pytest.raises(ImportError) as exc_info:
-                auth.setup_cognito_auth(None, None)
-            assert "daylily-auth-cognito" in str(exc_info.value)
-
-
-def test_exchange_code_verifies_access_token_and_profiles_from_id_token():
-    auth_client = SimpleNamespace(
-        verify_token=lambda token: (
-            {"sub": "access-sub", "username": "atlas-user"}
-            if token == "access-token"
-            else pytest.fail("expected access token verification")
-        )
-    )
-    jwks = SimpleNamespace()
-    binding = auth.CognitoBinding(
-        settings=SimpleNamespace(),
-        config=SimpleNamespace(
-            cognito_domain="example.com",
-            app_client_id="client-id",
-            region="us-west-2",
-            user_pool_id="pool-id",
-        ),
-        auth=auth_client,
-        jwks=jwks,
-    )
-    binding.redirect_uri = lambda request: "https://localhost:8118/auth/callback"
-    monkeypatch = pytest.MonkeyPatch()
-    monkeypatch.setattr(
-        "daylily_auth_cognito.browser.session.exchange_authorization_code_async",
-        AsyncMock(
-            return_value={
-                "access_token": "access-token",
-                "id_token": "id-token",
-            }
-        ),
-    )
-
-    def _verify_id_token(token, *, access_token=None):
-        assert access_token == "access-token"
-        if token != "id-token":
-            pytest.fail("expected id token verification")
-        return {
-            "sub": "profile-sub",
-            "email": "user@example.com",
-            "name": "Atlas User",
-            "aud": "client-id",
-        }
-
-    binding._verify_id_token = _verify_id_token
-
-    try:
-        result = binding.exchange_code(object(), "auth-code")
-    finally:
-        monkeypatch.undo()
-
-    assert result["claims"]["sub"] == "access-sub"
-    assert result["profile_claims"]["email"] == "user@example.com"
-
-
-def test_exchange_code_rejects_unverified_id_token_profile_decode():
-    auth_client = SimpleNamespace(
-        verify_token=lambda token: (
-            {"sub": "access-sub", "username": "atlas-user"}
-            if token == "access-token"
-            else pytest.fail("expected access token verification")
-        )
-    )
-    binding = auth.CognitoBinding(
-        settings=SimpleNamespace(),
-        config=SimpleNamespace(
-            cognito_domain="example.com",
-            app_client_id="client-id",
-            region="us-west-2",
-            user_pool_id="pool-id",
-        ),
-        auth=auth_client,
-        jwks=SimpleNamespace(),
-    )
-    binding.redirect_uri = lambda request: "https://localhost:8118/auth/callback"
-    monkeypatch = pytest.MonkeyPatch()
-    monkeypatch.setattr(
-        "daylily_auth_cognito.browser.session.exchange_authorization_code_async",
-        AsyncMock(
-            return_value={
-                "access_token": "access-token",
-                "id_token": "id-token",
-            }
-        ),
-    )
-
-    def _verify_id_token(token, *, access_token=None):
-        assert access_token == "access-token"
-        raise ValueError("jwt failed")
-
-    binding._verify_id_token = _verify_id_token
-    try:
-        with pytest.raises(ValueError, match="jwt failed"):
-            binding.exchange_code(object(), "auth-code")
-    finally:
-        monkeypatch.undo()
-
-
-def test_exchange_code_fails_when_id_token_cannot_be_verified():
-    auth_client = SimpleNamespace(
-        verify_token=lambda token: (
-            {"sub": "access-sub", "username": "atlas-user"}
-            if token == "access-token"
-            else pytest.fail("expected access token verification")
-        )
-    )
-    binding = auth.CognitoBinding(
-        settings=SimpleNamespace(),
-        config=SimpleNamespace(
-            cognito_domain="example.com",
-            app_client_id="client-id",
-            region="us-west-2",
-            user_pool_id="pool-id",
-        ),
-        auth=auth_client,
-        jwks=SimpleNamespace(),
-    )
-    binding.redirect_uri = lambda request: "https://localhost:8118/auth/callback"
-    monkeypatch = pytest.MonkeyPatch()
-    monkeypatch.setattr(
-        "daylily_auth_cognito.browser.session.exchange_authorization_code_async",
-        AsyncMock(
-            return_value={
-                "access_token": "access-token",
-                "id_token": "id-token",
-            }
-        ),
-    )
-
-    def _verify_id_token(token, *, access_token=None):
-        assert access_token == "access-token"
-        raise ValueError("jwt failed")
-
-    binding._verify_id_token = _verify_id_token
-    try:
-        with pytest.raises(ValueError, match="jwt failed"):
-            binding.exchange_code(object(), "auth-code")
-    finally:
-        monkeypatch.undo()
-
-
-def test_exchange_code_works_when_called_inside_running_event_loop():
-    auth_client = SimpleNamespace(
-        verify_token=lambda token: (
-            {"sub": "access-sub", "username": "atlas-user"}
-            if token == "access-token"
-            else pytest.fail("expected access token verification")
-        )
-    )
-    binding = auth.CognitoBinding(
-        settings=SimpleNamespace(),
-        config=SimpleNamespace(
-            cognito_domain="example.com",
-            app_client_id="client-id",
-            region="us-west-2",
-            user_pool_id="pool-id",
-        ),
-        auth=auth_client,
-        jwks=SimpleNamespace(),
-    )
-    binding.redirect_uri = lambda request: "https://localhost:8118/auth/callback"
-    monkeypatch = pytest.MonkeyPatch()
-    monkeypatch.setattr(
-        "daylily_auth_cognito.browser.session.exchange_authorization_code_async",
-        AsyncMock(
-            return_value={
-                "access_token": "access-token",
-                "id_token": "id-token",
-            }
-        ),
-    )
-    original_asyncio_run = auth.asyncio.run
-    main_thread_id = threading.get_ident()
-
-    def _guarded_asyncio_run(awaitable):
-        if threading.get_ident() == main_thread_id:
-            raise RuntimeError("main thread asyncio.run blocked")
-        return original_asyncio_run(awaitable)
-
-    monkeypatch.setattr(auth.asyncio, "get_running_loop", lambda: object())
-    monkeypatch.setattr(auth.asyncio, "run", _guarded_asyncio_run)
-    binding._verify_id_token = lambda token, *, access_token=None: (
-        {
-            "sub": "profile-sub",
-            "email": "user@example.com",
-        }
-        if token == "id-token" and access_token == "access-token"
-        else pytest.fail("expected id token verification")
-    )
-
-    try:
-        result = binding.exchange_code(object(), "auth-code")
-    finally:
-        monkeypatch.undo()
-
-    assert result["claims"]["sub"] == "access-sub"
-    assert result["profile_claims"]["email"] == "user@example.com"
 
 
 def test_build_user_identity_normalizes_cognito_groups_to_roles():
@@ -315,7 +78,7 @@ def test_build_user_identity_rejects_email_domain_outside_allowlist():
         allowed_email_domains=["lsmc.com"],
     )
 
-    with pytest.raises(auth.CognitoWebAuthError) as exc_info:
+    with pytest.raises(auth.LoginRejected) as exc_info:
         auth.build_user_identity(
             {
                 "sub": "abc123",
@@ -327,49 +90,6 @@ def test_build_user_identity_rejects_email_domain_outside_allowlist():
         )
 
     assert exc_info.value.reason == "blocked_domain"
-
-
-def test_redirect_and_logout_uris_prefer_daycog_contract_urls():
-    binding = auth.CognitoBinding(
-        settings=SimpleNamespace(),
-        config=SimpleNamespace(
-            callback_url="https://127.0.0.1:8118/auth/callback",
-            logout_url="https://0.0.0.0:8118/login",
-        ),
-        auth=SimpleNamespace(),
-        jwks=SimpleNamespace(),
-    )
-
-    assert binding.redirect_uri(SimpleNamespace()) == "https://localhost:8118/auth/callback"
-    assert binding.logout_uri(SimpleNamespace()) == "https://localhost:8118/login"
-
-
-def test_build_logout_url_uses_callback_uri_for_managed_login(monkeypatch):
-    captured: dict[str, str] = {}
-
-    def _fake_build_logout_url(**kwargs: str) -> str:
-        captured.update(kwargs)
-        return "https://example.com/logout"
-
-    monkeypatch.setattr(auth, "build_logout_url", _fake_build_logout_url)
-    binding = auth.CognitoBinding(
-        settings=SimpleNamespace(),
-        config=SimpleNamespace(
-            cognito_domain="example.com",
-            app_client_id="client-id",
-            callback_url="https://127.0.0.1:8118/auth/callback",
-            logout_url="https://0.0.0.0:8118/login",
-        ),
-        auth=SimpleNamespace(),
-        jwks=SimpleNamespace(),
-    )
-
-    url = binding.build_logout_url(SimpleNamespace())
-
-    assert url == "https://example.com/logout"
-    assert captured["domain"] == "example.com"
-    assert captured["client_id"] == "client-id"
-    assert captured["logout_uri"] == "https://localhost:8118/login"
 
 
 def test_load_daycog_contract_uses_explicit_file(monkeypatch, tmp_path):
@@ -412,84 +132,119 @@ def test_load_daycog_contract_requires_explicit_file(monkeypatch):
         load_daycog_contract()
 
 
-def test_setup_cognito_auth_uses_runtime_settings_without_daycog(monkeypatch, tmp_path):
+def _direct_settings(monkeypatch, tmp_path):
+    from tests.browser_auth import configure_cognito
+    from zebra_day.settings import ZebraDaySettings
+
     _set_xdg(monkeypatch, tmp_path)
     _write_explicit_config(tmp_path)
-    monkeypatch.setenv("COGNITO_REGION", "us-west-2")
-    monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-123")
-    monkeypatch.setenv("COGNITO_APP_CLIENT_ID", "client-123")
-    monkeypatch.setenv("COGNITO_DOMAIN", "example.auth.us-west-2.amazoncognito.com")
-    monkeypatch.setenv("ZEBRA_DAY_PUBLIC_BASE_URL", "https://zebra.example.test")
-    monkeypatch.setattr(
-        "zebra_day.cli.daycog_config.load_daycog_contract",
-        lambda: (_ for _ in ()).throw(AssertionError("runtime must not load daycog")),
+    monkeypatch.setenv("ZEBRA_DAY_SESSION_SECRET", "isolated-cognito-browser-secret-for-unit-tests")
+    configure_cognito(
+        monkeypatch,
+        {"sub": "verified-user", "cognito:groups": ["zebra-day-operator"]},
+        {"email": "user@lsmc.bio", "name": "Example", "cognito:groups": ["zebra-day-admin"]},
     )
-    settings = ZebraDaySettings.from_context()
-
-    binding = auth.setup_cognito_auth(None, settings)
-
-    assert binding.config.region == "us-west-2"
-    assert binding.config.user_pool_id == "pool-123"
-    assert binding.config.app_client_id == "client-123"
-    assert binding.config.cognito_domain == "example.auth.us-west-2.amazoncognito.com"
-    assert binding.web_session_config is not None
-    assert binding.web_session_config.domain == "example.auth.us-west-2.amazoncognito.com"
-    assert binding.web_session_config.public_base_url == "https://zebra.example.test"
-    assert binding.web_session_config.redirect_uri == "https://zebra.example.test/auth/callback"
-    assert binding.web_session_config.logout_uri == "https://zebra.example.test/login"
+    return ZebraDaySettings.from_context()
 
 
-def test_verify_id_token_passes_paired_access_token_to_jose_decode(monkeypatch):
-    decode_kwargs = {}
+def test_direct_login_uses_runtime_origin_and_single_use_pkce(monkeypatch, tmp_path):
+    from urllib.parse import parse_qs, urlsplit
 
-    def fake_get_unverified_header(token):
-        assert token == "id-token"
-        return {"kid": "kid-123"}
+    from daylily_auth_cognito.errors import InvalidCredentials
 
-    def fake_decode(
-        token, key, algorithms=None, options=None, issuer=None, audience=None, access_token=None
+    settings = _direct_settings(monkeypatch, tmp_path)
+    binding = auth.setup_browser(settings)
+    assert binding.callback == "https://localhost:8118/auth/callback"
+    assert parse_qs(urlsplit(binding.logout).query)["logout_uri"] == [
+        "https://localhost:8118/login"
+    ]
+    login = binding.direct()
+    attempt = login.start(return_path="/printers")
+    params = parse_qs(urlsplit(attempt.url).query)
+    assert params["code_challenge_method"] == ["S256"]
+    assert params["redirect_uri"] == [binding.callback]
+    # A second worker sharing the state directory must be able to consume it once.
+    second = auth.setup_browser(settings).direct()
+    args = {"state": attempt.state, "binding": attempt.binding, "code": "one-use-code"}
+    result = second.finish(**args)
+    assert result.return_path == "/printers"
+    assert result.subject.subject == "verified-user"
+    assert result.context == {
+        "email": "user@lsmc.bio",
+        "name": "Example",
+        "roles": ["OPERATOR"],
+        "cognito_groups": ["zebra-day-operator"],
+    }
+    with pytest.raises(InvalidCredentials):
+        login.finish(**args)
+
+
+def test_direct_identity_needs_verified_access_and_expires_with_shorter_token(
+    monkeypatch, tmp_path
+):
+    from time import time
+
+    from daylily_auth_cognito.errors import AccessDenied
+    from daylily_auth_cognito.runtime import VerifiedAccess, VerifiedIdentity, VerifiedLogin
+
+    settings = _direct_settings(monkeypatch, tmp_path)
+    exp = int(time()) + 1800
+    identity = VerifiedIdentity("issuer", "joe", "client", exp + 300, {"email": "joe@lsmc.bio"})
+    with pytest.raises(AccessDenied):
+        auth.resolve_direct(VerifiedLogin(identity, None), settings)
+    access = VerifiedAccess(
+        "issuer", "joe", "client", exp, frozenset(), {"email": "other@lsmc.bio"}
+    )
+    session = auth.resolve_direct(VerifiedLogin(identity, access), settings)
+    assert session.valid_until == exp
+    assert session.context["email"] == "joe@lsmc.bio"
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        "//elsewhere.invalid",
+        "/%2felsewhere.invalid",
+        "/%5Celsewhere.invalid",
+        "https://elsewhere.invalid",
+        "/%0areturn",
+    ],
+)
+def test_login_return_path_requires_local_destination(invalid):
+    with pytest.raises(auth.LoginRejected):
+        auth.local_target(invalid)
+
+
+def test_direct_login_rejects_missing_pool_and_short_cookie_key(monkeypatch, tmp_path):
+    from dataclasses import replace
+
+    settings = _direct_settings(monkeypatch, tmp_path)
+    with pytest.raises(ValueError, match="COGNITO_USER_POOL_ID"):
+        auth.setup_browser(replace(settings, cognito_user_pool_id=""))
+    with pytest.raises(ValueError, match="signing key"):
+        auth.setup_browser(replace(settings, session_secret_key="short"))
+
+
+def test_broker_uses_only_target_entitlements_and_requires_enabled_stable_subject():
+    settings = SimpleNamespace(
+        allowed_email_domains=["example.com"], external_broker_service_id="zebra-day"
+    )
+    user = {
+        "email": "alice@example.com",
+        "canonical_user_id": "alice",
+        "service_entitlements": [
+            {"service": "zebra-day", "roles": ["operator"]},
+            {"service": "another-service", "roles": ["admin"]},
+        ],
+    }
+    identity = auth.build_external_broker_identity(user, settings)
+    assert identity["roles"] == ["OPERATOR"]
+    assert identity["sub"] == "alice"
+    for change in (
+        {"canonical_user_id": ""},
+        {"verification_state": "disabled"},
+        {"service_entitlements": []},
+        {"email": "alice@other.invalid"},
     ):
-        decode_kwargs.update(
-            token=token,
-            key=key,
-            algorithms=algorithms,
-            options=options,
-            issuer=issuer,
-            audience=audience,
-            access_token=access_token,
-        )
-        return {"sub": "user-123", "email": "user@example.com"}
-
-    fake_jwt = SimpleNamespace(
-        get_unverified_header=fake_get_unverified_header,
-        decode=fake_decode,
-    )
-    monkeypatch.setitem(
-        sys.modules,
-        "jose",
-        SimpleNamespace(JWTError=ValueError, jwt=fake_jwt),
-    )
-
-    jwks_cache = SimpleNamespace(get_key=lambda kid: f"jwk-for-{kid}")
-    binding = auth.CognitoBinding(
-        settings=SimpleNamespace(),
-        config=SimpleNamespace(
-            app_client_id="client-id",
-            region="us-west-2",
-            user_pool_id="pool-id",
-        ),
-        auth=SimpleNamespace(cache=jwks_cache),
-        jwks=SimpleNamespace(
-            JWKSCache=lambda region, pool_id: pytest.fail("unexpected JWKS cache init")
-        ),
-    )
-
-    claims = binding._verify_id_token("id-token", access_token="access-token")
-
-    assert claims["email"] == "user@example.com"
-    assert decode_kwargs["access_token"] == "access-token"
-    assert decode_kwargs["audience"] == "client-id"
-
-
-def test_unverified_id_token_decode_helper_is_removed():
-    assert not hasattr(auth.CognitoBinding, "_decode_id_token_unverified")
+        with pytest.raises(auth.LoginRejected):
+            auth.build_external_broker_identity(user | change, settings)

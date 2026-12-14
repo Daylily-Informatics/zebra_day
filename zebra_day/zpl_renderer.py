@@ -252,9 +252,9 @@ def render_zpl_to_png(
             parts = cmd.split(",", 4)
             if len(parts) == 5 and parts[3].isdecimal() and re.fullmatch(r"[0-9a-fA-F]+", parts[4]):
                 stride = int(parts[3])
-                data = bytes.fromhex(parts[4])
-                if stride and data and len(data) % stride == 0:
-                    bitmap = Image.frombytes("1", (stride * 8, len(data) // stride), data)
+                raster = bytes.fromhex(parts[4])
+                if stride and raster and len(raster) % stride == 0:
+                    bitmap = Image.frombytes("1", (stride * 8, len(raster) // stride), raster)
                     img.paste(
                         "black",
                         (state.x, state.y, state.x + bitmap.width, state.y + bitmap.height),

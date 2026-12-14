@@ -331,8 +331,6 @@ def patch_printer(
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
     return _printer_info(updated)
 
 
@@ -591,6 +589,7 @@ def _private_print_request(request: Request, body: PrivatePrintRequest) -> Print
             request_id=body.request_id,
             lab=body.lab,
             printer_euid=body.printer_euid,
+            copies=1,
             zpl_content=retained["intent"]["zpl_content"],
         )
     printer = client.get_printer(body.printer_euid, lab=body.lab)
@@ -611,16 +610,18 @@ def _private_print_request(request: Request, body: PrivatePrintRequest) -> Print
         request.state.private_label_key = None
     if native and body.dpi and abs(native - body.dpi) > 0.03 * body.dpi:
         raise HTTPException(422, "Requested resolution differs from the recorded printhead")
-    if not native and not body.dpi:
+    resolution = native or body.dpi
+    if not resolution:
         raise HTTPException(422, "Read the printer media once or supply its nominal dpi")
     try:
-        image = square_image(body.label, native or body.dpi)
+        image = square_image(body.label, resolution)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
     return PrintRequest(
         request_id=body.request_id,
         lab=body.lab,
         printer_euid=body.printer_euid,
+        copies=1,
         zpl_content=raster_zpl(image, tracking=tracking),
     )
 

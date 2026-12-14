@@ -221,6 +221,7 @@ def validate_settings_yaml(content: str) -> list[str]:
                     "service_id",
                     "login_url",
                     "handoff_exchange_url",
+                    "callback_url",
                     "service_token",
                     "logout_url",
                 ):
@@ -235,11 +236,13 @@ def validate_settings_yaml(content: str) -> list[str]:
             if str(key).strip()
         }:
             errors.append("authentication.group_role_map values must be OPERATOR or ADMIN")
-        if not (
+        if mode in {"cognito", "external_broker"} and not (
             os.environ.get("ZEBRA_DAY_SESSION_SECRET")
             or str(auth.get("session_secret_key") or "").strip()
         ):
-            errors.append("authentication.session_secret_key is required")
+            errors.append(
+                "A dedicated ZEBRA_DAY_SESSION_SECRET or authentication.session_secret_key is required for signed sessions"
+            )
         if not _normalize_string_list(auth.get("allowed_email_domains")):
             errors.append("authentication.allowed_email_domains must contain at least one domain")
         if not str(auth.get("default_tenant_id") or "").strip():

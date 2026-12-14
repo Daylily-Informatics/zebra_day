@@ -204,7 +204,7 @@ class ZebraPrinter:
         This method queries all status commands and combines results.
         Use get_cached_status() for cached access.
         """
-        status = {
+        status: dict[str, object] = {
             "ip": self.ip_address,
             "online": False,
             "host_id": None,

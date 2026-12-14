@@ -58,7 +58,8 @@ def _status() -> None:
 
         with cli_attribution_scope():
             labs = client.list_labs()
-            old = any(settings.fleet.labs[lab].library == "existing" for lab in labs)
+            fleet = settings.fleet
+            old = fleet is not None and any(fleet.labs[lab].library == "existing" for lab in labs)
             status_data["fleet"] = {
                 "labs": labs,
                 "printer_count": len(client.list_printers()),

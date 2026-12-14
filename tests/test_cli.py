@@ -80,6 +80,10 @@ def test_root_no_auth_updates_effective_auth_mode(monkeypatch, tmp_path):
         def list_label_profiles(self):
             return ["tube_2inX1in"]
 
+    from contextlib import nullcontext
+
+    monkeypatch.setattr("zebra_day.cli.config_extra.cli_attribution_scope", nullcontext)
+    monkeypatch.setattr("zebra_day.label_library.library", lambda client, code: [])
     monkeypatch.setattr("zebra_day.cli.config_extra.ZebraDayClient", _FakeClient)
 
     result = runner.invoke(zebra_cli.app, ["--no-auth", "config", "status"])

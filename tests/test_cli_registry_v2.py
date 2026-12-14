@@ -18,13 +18,14 @@ def _runtime_prereq(key: str):
     raise AssertionError(f"missing prereq {key}")
 
 
-def test_cli_spec_uses_platform_v2_runtime_and_context() -> None:
-    assert spec.policy.profile == "platform-v2"
+def test_cli_spec_uses_core_v3_runtime_and_context() -> None:
+    assert app.spec is spec
+    assert spec.runtime.guard_mode == "enforced"
     assert spec.runtime is not None
     assert spec.runtime.default_backend == "zebra-day-conda"
     assert spec.runtime.allow_skip_check is False
     assert spec.context is not None
-    assert [option.name for option in spec.context.options] == ["no_auth"]
+    assert [option.name for option in spec.context.options] == ["attribution", "no_auth"]
     assert {prereq.key for prereq in spec.runtime.prereqs} == {
         "zebra-day-conda-active-env",
         "zebra-day-conda-env-name",
@@ -62,17 +63,73 @@ def test_cli_runtime_rejects_non_zebra_conda_env_name() -> None:
     assert "CONDA_DEFAULT_ENV to start with" in result.summary
 
 
-def test_cli_registry_exposes_v2_command_tree_and_policies() -> None:
-    registry = app._cli_core_yo_registry
+def test_cli_registry_exposes_v3_command_tree_and_policies() -> None:
+    registry = app.registry
 
-    assert registry.resolve_command_args(["version"]) is not None
-    assert registry.resolve_command_args(["config", "status"]) is not None
-    assert registry.resolve_command_args(["gui", "status"]) is not None
-    assert registry.resolve_command_args(["printer", "list"]) is not None
-    assert registry.resolve_command_args(["template", "delete"]) is not None
-    assert registry.resolve_command_args(["tapdb", "db"]) is not None
-    assert registry.resolve_command_args(["cognito", "status"]) is not None
-    assert registry.resolve_command_args(["users", "grant-admin"]) is not None
+    assert registry.get_command(("version",)) is not None
+    assert (
+        registry.get_command(
+            (
+                "config",
+                "status",
+            )
+        )
+        is not None
+    )
+    assert (
+        registry.get_command(
+            (
+                "gui",
+                "status",
+            )
+        )
+        is not None
+    )
+    assert (
+        registry.get_command(
+            (
+                "printer",
+                "list",
+            )
+        )
+        is not None
+    )
+    assert (
+        registry.get_command(
+            (
+                "template",
+                "delete",
+            )
+        )
+        is not None
+    )
+    assert (
+        registry.get_command(
+            (
+                "tapdb",
+                "db",
+            )
+        )
+        is not None
+    )
+    assert (
+        registry.get_command(
+            (
+                "cognito",
+                "status",
+            )
+        )
+        is not None
+    )
+    assert (
+        registry.get_command(
+            (
+                "users",
+                "grant-admin",
+            )
+        )
+        is not None
+    )
 
     version_cmd = registry.get_command(("version",))
     config_status_cmd = registry.get_command(("config", "status"))
@@ -115,9 +172,10 @@ def test_json_rejected_for_non_json_command() -> None:
     result = runner.invoke(app, ["--json", "gui", "status"])
 
     assert result.exit_code == 2
-    payload = json.loads(result.stdout)
+    assert not result.stdout
+    payload = json.loads(result.stderr)
     assert payload["error"]["code"] == "contract_violation"
-    assert payload["error"]["details"]["command"] == "gui/status"
+    assert payload["error"]["details"]["command"] == "gui status"
 
 
 def test_runtime_exempt_command_bypasses_runtime_guard(monkeypatch) -> None:
@@ -137,6 +195,7 @@ def test_runtime_required_command_fails_without_active_env(monkeypatch) -> None:
     result = runner.invoke(app, ["--json", "printer", "list"])
 
     assert result.exit_code == 3
-    payload = json.loads(result.stdout)
+    assert not result.stdout
+    payload = json.loads(result.stderr)
     assert payload["error"]["code"] == "runtime_validation_failed"
     assert payload["error"]["details"]["summary"]["blocking_failures"] >= 1

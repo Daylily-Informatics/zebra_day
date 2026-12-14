@@ -126,6 +126,22 @@ class FakeFleetRepository:
     def record_drift(self, payload: dict[str, Any]) -> None:
         self.drifts.append(dict(payload))
 
+    def get_print_job(self, request_id):
+        return next((entry for entry in self.print_jobs if entry["job_id"] == request_id), None)
+
+    def claim_print_job(self, request_id, payload):
+        previous = self.get_print_job(request_id)
+        if previous:
+            return False, previous
+        job = dict(payload, job_id=request_id, job_euid="test_print_receipt")
+        self.print_jobs.append(job)
+        return True, job.copy()
+
+    def finish_print_job(self, request_id, payload):
+        stored = self.get_print_job(request_id)
+        stored.update(payload)
+        return dict(stored)
+
     def create_print_job(self, payload: dict[str, Any]) -> None:
         self.print_jobs.append(dict(payload))
 

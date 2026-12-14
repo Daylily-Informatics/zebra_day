@@ -270,7 +270,7 @@ def test_build_zpl_render_preview_and_discover(monkeypatch, tmp_path):
         event["kind"] == "checked" and event["ip"] == "192.168.50.20" and event["open"]
         for event in progress
     )
-    assert progress[-1] == {"kind": "done", "checked": 254, "total": 254}
+    assert progress[-1] == {"kind": "probed", "checked": 254, "total": 254}
 
     with pytest.raises(ValueError, match="must not end with a trailing dot"):
         printer_protocol.discover_printers(ip_stub="192.168.50.", scan_wait=0.01)

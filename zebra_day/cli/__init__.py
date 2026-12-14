@@ -74,24 +74,24 @@ spec = CliSpec(
         preferred_backend="zebra-day-conda",
     ),
     runtime=RuntimeSpec(
-        supported_backends=[
+        supported_backends=(
             ExecutionBackendSpec(
                 name="zebra-day-conda",
                 kind="conda",
                 entry_guidance="source ./activate <deploy-name>",
                 validation=BackendValidationSpec(env_vars=("CONDA_PREFIX",)),
-            )
-        ],
+            ),
+        ),
         default_backend="zebra-day-conda",
         guard_mode="enforced",
-        prereqs=[
+        prereqs=(
             PrereqSpec(
                 key="zebra-day-conda-active-env",
                 kind="env_var",
                 value="CONDA_DEFAULT_ENV",
                 help="Activate zebra_day with source ./activate <deploy-name>.",
-                applies_to_backends={"zebra-day-conda"},
-                tags={ZEBRA_RUNTIME_TAG},
+                applies_to_backends=frozenset({"zebra-day-conda"}),
+                tags=frozenset({ZEBRA_RUNTIME_TAG}),
                 success_message="Deployment-scoped conda environment is active.",
                 failure_message=(
                     "zebra_day CLI requires an active deployment-scoped conda environment. "
@@ -109,8 +109,8 @@ spec = CliSpec(
                     "sys.exit(0 if env.startswith('ZEBRA_DAY-') and len(env) > len('ZEBRA_DAY-') else 1)",
                 ),
                 help="Use the deployment-scoped conda env created by source ./activate <deploy-name>.",
-                applies_to_backends={"zebra-day-conda"},
-                tags={ZEBRA_RUNTIME_TAG},
+                applies_to_backends=frozenset({"zebra-day-conda"}),
+                tags=frozenset({ZEBRA_RUNTIME_TAG}),
                 success_message="Deployment-scoped conda environment name matches the deployment.",
                 failure_message=(
                     "zebra_day CLI requires CONDA_DEFAULT_ENV to start with "
@@ -122,8 +122,8 @@ spec = CliSpec(
                 kind="python_import",
                 value="daylily_tapdb",
                 help="Install daylily-tapdb into the active zebra_day environment.",
-                applies_to_backends={"zebra-day-conda"},
-                tags={ZEBRA_RUNTIME_TAG},
+                applies_to_backends=frozenset({"zebra-day-conda"}),
+                tags=frozenset({ZEBRA_RUNTIME_TAG}),
                 success_message="Dependency available: daylily-tapdb",
                 failure_message=(
                     "Missing dependency: daylily-tapdb. Re-run `source ./activate <deploy-name>`."
@@ -134,18 +134,18 @@ spec = CliSpec(
                 kind="python_import",
                 value="daylily_auth_cognito",
                 help="Install daylily-auth-cognito into the active zebra_day environment.",
-                applies_to_backends={"zebra-day-conda"},
-                tags={ZEBRA_RUNTIME_TAG},
+                applies_to_backends=frozenset({"zebra-day-conda"}),
+                tags=frozenset({ZEBRA_RUNTIME_TAG}),
                 success_message="Dependency available: daylily-auth-cognito",
                 failure_message=(
                     "Missing dependency: daylily-auth-cognito. "
                     "Re-run `source ./activate <deploy-name>`."
                 ),
             ),
-        ],
+        ),
     ),
     context=InvocationContextSpec(
-        options=[
+        options=(
             ContextOptionSpec(
                 name="attribution",
                 option_flags=("--attribution",),
@@ -159,10 +159,10 @@ spec = CliSpec(
                 default=False,
                 help="Disable web and API auth for this invocation.",
             ),
-        ]
+        )
     ),
     plugins=PluginSpec(
-        explicit=[
+        explicit=(
             "zebra_day.cli.gui.register",
             "zebra_day.cli.logs.register",
             "zebra_day.cli.printer.register",
@@ -172,9 +172,9 @@ spec = CliSpec(
             "zebra_day.cli.users.register",
             "zebra_day.cli.config_extra.register",
             "zebra_day.cli.simulator.register",
-        ]
+        )
     ),
-    info_hooks=[_zday_info_hook],
+    info_hooks=(_zday_info_hook,),
 )
 
 app = create_app(spec)

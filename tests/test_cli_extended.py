@@ -447,12 +447,11 @@ def test_root_status_and_bootstrap_cover_success_and_error(monkeypatch, tmp_path
             ]
 
     monkeypatch.setattr(config_extra_module, "ZebraDayClient", _Client)
-    monkeypatch.setattr(
-        config_extra_module,
-        "build_default_config_template",
-        lambda deployment: f"deployment: {deployment}\n".encode(),
+    status_settings.fleet = SimpleNamespace(
+        labs={lab: SimpleNamespace(library="existing") for lab in ("default", "ops")}
     )
-
+    monkeypatch.setattr("zebra_day.label_library.library", lambda client, code: [])
+    bootstrap_settings.config_path.write_text("deployment: local\n")
     monkeypatch.setattr(
         config_extra_module,
         "ZebraDaySettings",
@@ -488,8 +487,8 @@ def test_root_status_and_bootstrap_cover_success_and_error(monkeypatch, tmp_path
     monkeypatch.setattr(config_extra_module, "get_context", lambda: SimpleNamespace(json_mode=True))
     config_extra_module._bootstrap(ip_stub="192.168.50", lab="ops", skip_scan=False)
     bootstrap_payload = json.loads(capsys.readouterr().out.strip())
-    assert bootstrap_payload["config_created"] is True
-    assert bootstrap_payload["discovered_printers"][0]["serial"] == "SER009"
+    assert bootstrap_payload["config_created"] is False
+    assert bootstrap_payload["discovered_printers"] == ["ops-printer-0009"]
     assert bootstrap_settings.config_path.read_text(encoding="utf-8") == "deployment: local\n"
 
 

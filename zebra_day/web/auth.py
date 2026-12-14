@@ -1,8 +1,7 @@
-"""Authentication helpers for the zebra_day web app."""
+"""Cognito 4 browser authentication and scoped integration credentials."""
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import hmac
 import ipaddress
@@ -10,79 +9,54 @@ import json
 import os
 import re
 import secrets
+import ssl
 from collections.abc import Callable
-from concurrent.futures import Future
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from threading import Thread
-from types import SimpleNamespace
+from datetime import datetime, timezone
 from typing import Any
-from urllib.parse import quote, urlencode, urlsplit, urlunsplit
+from urllib.parse import quote, unquote, urlencode
 from uuid import uuid4
 
 import httpx
-from daylily_auth_cognito.browser import session as cognito_session
-from daylily_auth_cognito.browser.oauth import build_logout_url
-from daylily_auth_cognito.browser.session import (
-    CognitoWebAuthError,
-    CognitoWebSessionConfig,
-    SessionPrincipal,
-    clear_session_principal,
-    complete_cognito_callback,
-    configure_session_middleware,
-    load_session_principal,
-    start_cognito_login,
-)
-from daylily_auth_cognito.runtime import jwks
-from daylily_auth_cognito.runtime.verifier import CognitoTokenVerifier
+from daylily_auth_cognito.browser import Cognito, Login
+from daylily_auth_cognito.errors import AccessDenied, InvalidCredentials, Unavailable
+from daylily_auth_cognito.runtime import CognitoVerifier, VerifiedLogin
+from daylily_auth_cognito.sessions import Session, SessionProfile, SignedCookieSessions, Subject
+from daylily_auth_cognito.web import Browser
 from daylily_tapdb.security_context import (
     Attribution,
     reset_invocation_attribution,
     set_invocation_attribution,
 )
 from fastapi import Request, status
+from itsdangerous import BadData, URLSafeTimedSerializer
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import RedirectResponse, Response
 
 from zebra_day.client import attribution_scope
 from zebra_day.logging_config import get_logger
+from zebra_day.origins import login_origin
 from zebra_day.rbac import parse_groups, roles_from_groups
-from zebra_day.settings import (
-    DEFAULT_ALLOWED_EMAIL_DOMAINS,
-    ZebraDaySettings,
-    _validate_cognito_domain,
-)
+from zebra_day.settings import DEFAULT_ALLOWED_EMAIL_DOMAINS, ZebraDaySettings
 from zebra_day.web.ai_agent_access import (
     AgentTokenError,
     is_ai_agent_token,
     validate_ai_agent_request,
 )
+from zebra_day.web.login_transactions import LoginTransactions
 
 _log = get_logger(__name__)
 
-__all__ = [
-    "CognitoBinding",
-    "CognitoWebAuthError",
-    "CognitoWebSessionConfig",
-    "SessionPrincipal",
-    "build_logout_url",
-    "build_web_session_config",
-    "clear_session_principal",
-    "complete_cognito_callback",
-    "configure_session_middleware",
-    "get_cognito_import_error",
-    "get_server_instance_id",
-    "is_cognito_available",
-    "load_session_principal",
-    "setup_cognito_auth",
-    "setup_session_auth",
-    "start_cognito_login",
-]
+
+class LoginRejected(AccessDenied):
+    def __init__(self, reason: str, message: str):
+        super().__init__(message)
+        self.reason = reason
+
 
 PUBLIC_PATHS = ["/healthz", "/readyz", "/login"]
 EXTERNAL_BROKER_CALLBACK_PATH = "/auth/lsmc/callback"
-EXTERNAL_BROKER_STATE_KEY = "zebra_day_external_broker_state"
-EXTERNAL_BROKER_NEXT_KEY = "zebra_day_external_broker_next"
 AUTH_PATHS = [
     "/auth/login",
     "/auth/callback",
@@ -112,34 +86,9 @@ def _clean(value: Any) -> str:
     return str(value or "").strip()
 
 
-def _validate_runtime_cognito_domain(value: Any) -> str:
-    return _validate_cognito_domain(value)
-
-
 def _email_domain(email: str) -> str:
     _, _, domain = str(email or "").strip().lower().partition("@")
     return domain
-
-
-def _run_sync(awaitable: Any) -> Any:
-    """Run an awaitable from sync code, even when a loop is already active."""
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return asyncio.run(awaitable)
-
-    result: Future[Any] = Future()
-
-    def _runner() -> None:
-        try:
-            result.set_result(asyncio.run(awaitable))
-        except BaseException as exc:
-            result.set_exception(exc)
-
-    thread = Thread(target=_runner, daemon=True)
-    thread.start()
-    thread.join()
-    return result.result()
 
 
 def build_user_identity(claims: dict[str, Any], settings: ZebraDaySettings) -> dict[str, Any]:
@@ -148,11 +97,9 @@ def build_user_identity(claims: dict[str, Any], settings: ZebraDaySettings) -> d
     domain = _email_domain(email)
     allowed_domains = getattr(settings, "allowed_email_domains", DEFAULT_ALLOWED_EMAIL_DOMAINS)
     if not email or domain not in {item.lower() for item in allowed_domains}:
-        raise CognitoWebAuthError(
+        raise LoginRejected(
             "blocked_domain",
             "Email domain is not allowed",
-            status_code=status.HTTP_403_FORBIDDEN,
-            redirect_to_error=True,
         )
     groups = parse_groups(merged_claims.get("cognito:groups"))
     roles = roles_from_groups(groups, settings.cognito_group_role_map)
@@ -179,23 +126,21 @@ def build_external_broker_identity(
 ) -> dict[str, Any]:
     email = _clean(user.get("email")).lower()
     if not email:
-        raise CognitoWebAuthError(
+        raise LoginRejected(
             "auth_error",
             "External broker handoff omitted email",
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            redirect_to_error=True,
         )
     domain = _email_domain(email)
     allowed_domains = getattr(settings, "allowed_email_domains", DEFAULT_ALLOWED_EMAIL_DOMAINS)
     if domain not in {item.lower() for item in allowed_domains}:
-        raise CognitoWebAuthError(
+        raise LoginRejected(
             "blocked_domain",
             "Email domain is not allowed",
-            status_code=status.HTTP_403_FORBIDDEN,
-            redirect_to_error=True,
         )
+    if user.get("verification_state") == "disabled":
+        raise LoginRejected("not_authorized", "Disabled broker identity")
     groups = [str(group).strip() for group in user.get("groups") or [] if str(group).strip()]
-    service_id = _clean(settings.external_broker_service_id) or "zebra-day"
+    service_id = settings.external_broker_service_id
     roles = {str(role).strip().upper() for role in user.get("roles") or [] if str(role).strip()}
     if "lsmc:global-admin" in groups or f"lsmc:{service_id}:admin" in groups:
         roles.add("ADMIN")
@@ -212,21 +157,17 @@ def build_external_broker_identity(
     if "ADMIN" in roles:
         roles.add("OPERATOR")
     if not roles:
-        raise CognitoWebAuthError(
+        raise LoginRejected(
             "not_authorized",
             "External broker user has no Zebra Day role",
-            status_code=status.HTTP_403_FORBIDDEN,
-            redirect_to_error=True,
         )
-    if not _clean(user.get("canonical_user_id") or user.get("sub")):
-        raise CognitoWebAuthError(
+    if not _clean(user.get("canonical_user_id")):
+        raise LoginRejected(
             "auth_error",
             "External broker handoff omitted stable subject",
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            redirect_to_error=True,
         )
     return {
-        "sub": _clean(user.get("canonical_user_id") or user.get("sub")),
+        "sub": _clean(user.get("canonical_user_id")),
         "email": email,
         "name": _clean(user.get("display_name") or user.get("name") or email),
         "roles": sorted(roles),
@@ -236,51 +177,7 @@ def build_external_broker_identity(
     }
 
 
-def is_cognito_available() -> bool:
-    try:
-        import daylily_auth_cognito  # noqa: F401
-
-        return True
-    except ImportError:
-        return False
-
-
-def get_cognito_import_error() -> str | None:
-    try:
-        import daylily_auth_cognito  # noqa: F401
-
-        return None
-    except ImportError as exc:
-        return str(exc)
-
-
-SERVER_INSTANCE_ID = secrets.token_urlsafe(16)
-_PUBLIC_BASE_URL_ENV = "ZEBRA_DAY_PUBLIC_BASE_URL"
-
-
-def get_server_instance_id() -> str:
-    """Return the process-scoped server instance identifier."""
-    return SERVER_INSTANCE_ID
-
-
-def _session_secret(settings: ZebraDaySettings) -> str:
-    return os.environ.get("ZEBRA_DAY_SESSION_SECRET") or settings.session_secret_key
-
-
-def runtime_public_base_url(settings: ZebraDaySettings) -> str:
-    configured = _clean(os.environ.get(_PUBLIC_BASE_URL_ENV))
-    if configured:
-        return configured
-    scheme = "https" if settings.auth_mode in {"cognito", "external_broker"} else "http"
-    return f"{scheme}://localhost:{settings.port}"
-
-
-def _origin(value: str) -> str:
-    parts = urlsplit(value)
-    return f"{parts.scheme}://{parts.netloc}"
-
-
-def _require_cognito_runtime_settings(settings: ZebraDaySettings) -> SimpleNamespace:
+def _require_cognito_runtime_settings(settings: ZebraDaySettings) -> None:
     missing = [
         name
         for name, value in (
@@ -293,12 +190,6 @@ def _require_cognito_runtime_settings(settings: ZebraDaySettings) -> SimpleNames
     ]
     if missing:
         raise ValueError("Missing zebra_day Cognito runtime settings: " + ", ".join(missing))
-    return SimpleNamespace(
-        region=settings.cognito_region,
-        user_pool_id=settings.cognito_user_pool_id,
-        app_client_id=settings.cognito_app_client_id,
-        cognito_domain=settings.cognito_domain,
-    )
 
 
 def _require_external_broker_runtime_settings(settings: ZebraDaySettings) -> None:
@@ -312,6 +203,7 @@ def _require_external_broker_runtime_settings(settings: ZebraDaySettings) -> Non
                 settings.external_broker_handoff_exchange_url,
             ),
             ("LSMC_AUTH_BROKER_SERVICE_TOKEN", settings.external_broker_service_token),
+            ("LSMC_AUTH_BROKER_CALLBACK_URL", settings.external_broker_callback_url),
             ("LSMC_AUTH_BROKER_LOGOUT_URL", settings.external_broker_logout_url),
         )
         if not _clean(value)
@@ -320,80 +212,188 @@ def _require_external_broker_runtime_settings(settings: ZebraDaySettings) -> Non
         raise ValueError("Missing zebra_day external broker settings: " + ", ".join(missing))
 
 
-def build_web_session_config(settings: ZebraDaySettings) -> CognitoWebSessionConfig:
-    """Build the shared browser-session config for the current runtime."""
-    public_base_url = runtime_public_base_url(settings)
-    callback_url = (
-        _clean(settings.external_broker_callback_url)
-        or f"{public_base_url}{EXTERNAL_BROKER_CALLBACK_PATH}"
-        if settings.auth_mode == "external_broker"
-        else f"{public_base_url}{settings.callback_path}"
+def _profile(user: dict[str, Any], issuer: str, *, until: int | None = None) -> SessionProfile:
+    return SessionProfile(
+        Subject(issuer, user["sub"]),
+        context={field: user[field] for field in PROFILE_FIELDS},
+        valid_until=until,
     )
-    logout_url = f"{public_base_url}/login"
+
+
+PROFILE_FIELDS = frozenset({"email", "name", "roles", "cognito_groups"})
+SESSION_LIFETIME = 12 * 60 * 60
+LOGIN_LIFETIME = 300
+
+
+def local_target(path: str) -> str:
+    decoded = unquote(path)
+    if (
+        not decoded.startswith("/")
+        or decoded.startswith("//")
+        or "\\" in decoded
+        or any(ord(c) < 32 or ord(c) == 127 for c in decoded)
+    ):
+        raise LoginRejected("invalid_state", "A local destination is required")
+    return path
+
+
+def resolve_direct(evidence: VerifiedLogin, settings: ZebraDaySettings) -> SessionProfile:
+    access = evidence.access
+    if access is None:
+        raise AccessDenied("Cognito access evidence required")
+    identity = evidence.identity
+    user = build_user_identity(
+        {
+            "sub": identity.subject,
+            "email": identity.claims.get("email"),
+            "name": identity.claims.get("name"),
+            "cognito:username": identity.claims.get("cognito:username"),
+            "cognito:groups": access.claims.get("cognito:groups", []),
+        },
+        settings,
+    )
+    return _profile(user, identity.issuer, until=min(identity.expires_at, access.expires_at))
+
+
+def _authorize(record: Session, issuer: str, settings: ZebraDaySettings) -> bool:
+    ctx = record.context
+    if record.identity.issuer != issuer or set(ctx) != PROFILE_FIELDS:
+        return False
+    if _email_domain(str(ctx["email"])) not in {
+        domain.lower() for domain in settings.allowed_email_domains
+    }:
+        return False
+    if settings.auth_mode == "cognito":
+        groups = ctx["cognito_groups"]
+        if not isinstance(groups, list) or not all(isinstance(group, str) for group in groups):
+            return False
+        return (
+            roles_from_groups([str(group) for group in groups], settings.cognito_group_role_map)
+            == ctx["roles"]
+        )
+    return bool(ctx["roles"])
+
+
+@dataclass(frozen=True)
+class BrowserAuth:
+    browser: Browser
+    login: Login | None
+    callback: str
+    logout: str
+    scope: str
+
+    def direct(self) -> Login:
+        if self.login is None:
+            raise AccessDenied("Direct authentication is disabled")
+        return self.login
+
+
+def setup_browser(settings: ZebraDaySettings) -> BrowserAuth | None:
+    if settings.auth_mode == "none":
+        return None
+    origin = login_origin()
+    login = None
     if settings.auth_mode == "cognito":
         _require_cognito_runtime_settings(settings)
-        domain = settings.cognito_domain
-        client_id = settings.cognito_app_client_id
+        verifier = CognitoVerifier(
+            region=settings.cognito_region,
+            user_pool_id=settings.cognito_user_pool_id,
+            client_id=settings.cognito_app_client_id,
+        )
+        issuer = verifier.keys.issuer
+        audience = settings.cognito_app_client_id
+        provider = Cognito(verifier=verifier, domain=settings.cognito_domain)
+        callback = origin + settings.callback_path
+        logout = provider.logout_url(logout_uri=origin + "/login")
+        login = Login(
+            name="zebra-day",
+            provider=provider,
+            callback_url=callback,
+            transactions=LoginTransactions(settings.state_dir),
+            lifetime=LOGIN_LIFETIME,
+            scopes=("openid", "email", "profile"),
+            resolve=lambda evidence: resolve_direct(evidence, settings),
+        )
     elif settings.auth_mode == "external_broker":
         _require_external_broker_runtime_settings(settings)
-        domain = _required_url_hostname(
-            settings.external_broker_login_url,
-            field_name="LSMC_AUTH_BROKER_LOGIN_URL",
-        )
-        client_id = settings.external_broker_service_id
+        issuer = settings.external_broker_login_url
+        audience = settings.external_broker_service_id
+        callback = settings.external_broker_callback_url
+        if callback != origin + EXTERNAL_BROKER_CALLBACK_PATH:
+            raise ValueError(
+                "The registered broker callback must match the Zebra Day HTTPS origin and /auth/lsmc/callback"
+            )
+        logout = settings.external_broker_logout_url
     else:
-        domain = _clean(settings.cognito_domain) or "localhost"
-        client_id = _clean(settings.cognito_app_client_id) or settings.tapdb_client_id
-
-    return CognitoWebSessionConfig(
-        domain=domain,
-        client_id=client_id,
-        redirect_uri=callback_url,
-        logout_uri=logout_url,
-        session_secret_key=_session_secret(settings),
-        session_cookie_name=settings.session_cookie_name,
-        public_base_url=public_base_url,
-        server_instance_id=get_server_instance_id(),
-        allow_insecure_http=public_base_url.startswith("http://"),
-        auth_mode=settings.auth_mode,
+        raise ValueError("Unsupported authentication mode")
+    scope = json.dumps(
+        [
+            "zebra-day",
+            settings.deployment_code,
+            settings.tapdb_database_name,
+            settings.tapdb_schema_name,
+            settings.auth_mode,
+            issuer,
+            audience,
+            callback,
+        ]
     )
+    sessions = SignedCookieSessions(
+        signing_key=settings.session_secret_key.encode(),
+        scope=scope,
+        context_fields=PROFILE_FIELDS,
+        lifetime=SESSION_LIFETIME,
+        absolute_lifetime=SESSION_LIFETIME,
+        authorize=lambda record: _authorize(record, issuer, settings),
+    )
+    browser = Browser(sessions=sessions, cookie="__Host-" + settings.session_cookie_name)
+    return BrowserAuth(browser, login, callback, logout, scope)
 
 
-def _required_url_hostname(value: str, *, field_name: str) -> str:
-    parsed = urlsplit(str(value or "").strip())
-    if not parsed.scheme or not parsed.netloc or not parsed.hostname:
-        raise ValueError(f"{field_name} must be an absolute URL with host")
-    return parsed.hostname
+def _broker_binding(
+    auth: BrowserAuth, settings: ZebraDaySettings, state: str
+) -> tuple[str, URLSafeTimedSerializer]:
+    digest = hashlib.sha256(state.encode()).hexdigest()
+    return (
+        auth.browser.cookie + "." + digest,
+        URLSafeTimedSerializer(
+            settings.session_secret_key,
+            salt="zebra-broker-v4:" + auth.scope + digest,
+            signer_kwargs={"digest_method": hashlib.sha256},
+        ),
+    )
 
 
 def start_external_broker_login(
-    request: Request,
-    settings: ZebraDaySettings,
-    next_path: str | None,
+    request: Request, settings: ZebraDaySettings, next_path: str
 ) -> RedirectResponse:
-    _require_external_broker_runtime_settings(settings)
-    target = str(next_path or "/").strip() or "/"
-    if not target.startswith("/"):
-        target = f"/{target}"
+    auth: BrowserAuth = request.app.state.browser_auth
     state = secrets.token_urlsafe(32)
-    request.session[EXTERNAL_BROKER_STATE_KEY] = state
-    request.session[EXTERNAL_BROKER_NEXT_KEY] = target
-    callback_url = (
-        _clean(settings.external_broker_callback_url)
-        or f"{runtime_public_base_url(settings)}{EXTERNAL_BROKER_CALLBACK_PATH}"
-    )
-    return RedirectResponse(
-        url=f"{settings.external_broker_login_url.rstrip('/')}?"
+    name, signer = _broker_binding(auth, settings, state)
+    response = RedirectResponse(
+        url=settings.external_broker_login_url
+        + "?"
         + urlencode(
             {
                 "service": settings.external_broker_service_id,
-                "next": target,
-                "callback_url": callback_url,
+                "next": next_path,
+                "callback_url": auth.callback,
                 "state": state,
             }
         ),
         status_code=302,
     )
+    response.set_cookie(
+        name,
+        signer.dumps(next_path),
+        max_age=LOGIN_LIFETIME,
+        path="/",
+        secure=True,
+        httponly=True,
+        samesite="lax",
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 async def complete_external_broker_callback(
@@ -403,246 +403,67 @@ async def complete_external_broker_callback(
     code: str | None,
     state: str | None,
 ) -> RedirectResponse:
-    if not code:
-        raise CognitoWebAuthError("missing_code", "External broker callback omitted code")
-    expected_state = _clean(request.session.get(EXTERNAL_BROKER_STATE_KEY))
-    if not expected_state or state != expected_state:
-        raise CognitoWebAuthError("invalid_state", "External broker state mismatch")
-    ca_bundle = _clean(settings.external_broker_ca_bundle)
-    verify: bool | str = ca_bundle if ca_bundle else True
-    async with httpx.AsyncClient(timeout=10.0, verify=verify) as client:
-        response = await client.post(
-            settings.external_broker_handoff_exchange_url,
-            json={"code": code},
-            headers={
-                "Authorization": f"Bearer {settings.external_broker_service_token}",
-                "X-LSMC-Service-ID": settings.external_broker_service_id,
-            },
-        )
-    if response.status_code >= 400:
-        raise CognitoWebAuthError(
-            "auth_error",
-            f"External broker handoff exchange failed with status {response.status_code}",
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            redirect_to_error=True,
-        )
-    payload = response.json()
-    user = payload.get("user") if isinstance(payload, dict) else None
-    if not isinstance(user, dict):
-        raise CognitoWebAuthError("auth_error", "External broker response omitted user")
-    identity = build_external_broker_identity(user, settings)
-    principal = SessionPrincipal(
-        user_sub=identity["sub"],
-        email=identity["email"],
-        name=identity["name"] or None,
-        roles=list(identity["roles"]),
-        cognito_groups=list(identity["cognito_groups"]),
-        auth_mode="external_broker",
-        authenticated_at=datetime.now(timezone.utc).isoformat(),
-        server_instance_id=get_server_instance_id(),
-        app_context={},
-    )
-    cognito_session.store_session_principal(request, build_web_session_config(settings), principal)
-    request.session.pop(EXTERNAL_BROKER_STATE_KEY, None)
-    redirect_to = _clean(request.session.pop(EXTERNAL_BROKER_NEXT_KEY, None)) or "/"
-    if not redirect_to.startswith("/"):
-        redirect_to = "/"
-    return RedirectResponse(url=redirect_to, status_code=302)
-
-
-def _principal_to_user_context(
-    principal: SessionPrincipal, settings: ZebraDaySettings
-) -> dict[str, Any]:
-    expires_at = ""
-    authenticated_at = _clean(principal.authenticated_at)
-    if authenticated_at:
-        try:
-            parsed = datetime.fromisoformat(authenticated_at)
-            if parsed.tzinfo is None:
-                parsed = parsed.replace(tzinfo=timezone.utc)
-            else:
-                parsed = parsed.astimezone(timezone.utc)
-            expires_at = (parsed + timedelta(hours=12)).isoformat()
-        except ValueError:
-            expires_at = ""
-
-    return {
-        "sub": principal.user_sub,
-        "email": principal.email,
-        "name": principal.name or "",
-        "roles": list(principal.roles),
-        "cognito_groups": list(principal.cognito_groups),
-        "auth_mode": principal.auth_mode,
-        "expires_at": expires_at,
-        "service_principal": bool(principal.app_context.get("service_principal", False)),
-    }
-
-
-@dataclass
-class CognitoBinding:
-    settings: ZebraDaySettings
-    config: Any
-    auth: Any
-    jwks: Any
-    web_session_config: CognitoWebSessionConfig | None = None
-
-    def _canonicalize_loopback_url(self, value: str) -> str:
-        parts = urlsplit(value)
-        hostname = parts.hostname or ""
-        if hostname not in {"127.0.0.1", "0.0.0.0", "::1"}:
-            return value
-        port = parts.port
-        netloc = "localhost" if port is None else f"localhost:{port}"
-        return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
-
-    def redirect_uri(self, request: Request) -> str:
-        configured = _clean(getattr(self.config, "callback_url", ""))
-        if configured:
-            return self._canonicalize_loopback_url(configured)
-        return self._canonicalize_loopback_url(str(request.url_for("auth_callback")))
-
-    def logout_uri(self, request: Request) -> str:
-        configured = _clean(getattr(self.config, "logout_url", ""))
-        if configured:
-            return self._canonicalize_loopback_url(configured)
-        return self._canonicalize_loopback_url(str(request.url_for("login_page")))
-
-    def build_login_url(self, request: Request) -> str:
-        if self.web_session_config is not None:
-            response = start_cognito_login(request, self.web_session_config, "/")
-            return _clean(response.headers.get("location"))
-
-        state = secrets.token_urlsafe(24)
-        request.session["oauth_state"] = state
-        return str(
-            cognito_session.build_authorization_url(
-                domain=self.config.cognito_domain,
-                client_id=self.config.app_client_id,
-                redirect_uri=self.redirect_uri(request),
-                state=state,
-            )
-        )
-
-    def build_logout_url(self, request: Request) -> str:
-        return str(
-            build_logout_url(
-                domain=self.config.cognito_domain,
-                client_id=self.config.app_client_id,
-                logout_uri=self.logout_uri(request),
-            )
-        )
-
-    def _verify_id_token(self, id_token: str, *, access_token: str | None = None) -> dict[str, Any]:
-        from jose import JWTError, jwt
-
-        kid = _clean(jwt.get_unverified_header(id_token).get("kid"))
-        if not kid:
-            raise ValueError("Cognito id token is missing a kid header")
-
-        cache = getattr(self.auth, "cache", None)
-        if cache is None:
-            cache = self.jwks.JWKSCache(self.config.region, self.config.user_pool_id)
-        key = cache.get_key(kid)
-        issuer = (
-            f"https://cognito-idp.{self.config.region}.amazonaws.com/{self.config.user_pool_id}"
-        )
-        try:
-            claims = jwt.decode(
-                id_token,
-                key=key,
-                algorithms=["RS256"],
-                options={
-                    "verify_signature": True,
-                    "verify_exp": True,
-                    "verify_iss": True,
-                    "verify_aud": True,
+    auth: BrowserAuth = request.app.state.browser_auth
+    if not code or not state or str(request.url).partition("?")[0] != auth.callback:
+        raise LoginRejected("invalid_state", "Invalid broker callback")
+    name, signer = _broker_binding(auth, settings, state)
+    try:
+        target = local_target(signer.loads(request.cookies.get(name, ""), max_age=LOGIN_LIFETIME))
+    except BadData as exc:
+        raise LoginRejected("invalid_state", "Broker state mismatch") from exc
+    try:
+        ca_bundle = settings.external_broker_ca_bundle
+        async with httpx.AsyncClient(
+            timeout=10.0, verify=ssl.create_default_context(cafile=ca_bundle) if ca_bundle else True
+        ) as client:
+            result = await client.post(
+                settings.external_broker_handoff_exchange_url,
+                json={"code": code},
+                headers={
+                    "Authorization": f"Bearer {settings.external_broker_service_token}",
+                    "X-LSMC-Service-ID": settings.external_broker_service_id,
                 },
-                issuer=issuer,
-                audience=self.config.app_client_id,
-                access_token=access_token,
             )
-        except JWTError as exc:
-            raise ValueError("Invalid Cognito id token") from exc
-        return dict(claims)
-
-    def exchange_code(self, request: Request, code: str) -> dict[str, Any]:
-        tokens = _run_sync(
-            cognito_session.exchange_authorization_code_async(
-                domain=self.config.cognito_domain,
-                client_id=self.config.app_client_id,
-                code=code,
-                redirect_uri=self.redirect_uri(request),
-            )
-        )
-        access_token = _clean(tokens.get("access_token"))
-        if not access_token:
-            raise ValueError("Cognito token exchange did not return an access token")
-
-        claims = dict(self.auth.verify_token(access_token))
-        profile_claims: dict[str, Any] = {}
-        id_token = _clean(tokens.get("id_token"))
-        if id_token:
-            profile_claims = self._verify_id_token(id_token, access_token=access_token)
-        return {"tokens": tokens, "claims": claims, "profile_claims": profile_claims}
-
-    def resolve_principal(
-        self, token_payload: dict[str, Any], request: Request
-    ) -> SessionPrincipal:
-        access_token = _clean(token_payload.get("access_token"))
-        if not access_token:
-            raise ValueError("Cognito token exchange did not return an access token")
-
-        claims = dict(self.auth.verify_token(access_token))
-        profile_claims: dict[str, Any] = {}
-        id_token = _clean(token_payload.get("id_token"))
-        if id_token:
-            profile_claims = self._verify_id_token(id_token, access_token=access_token)
-
-        merged_claims = dict(claims)
-        for key, value in profile_claims.items():
-            if value not in ("", None, []):
-                merged_claims[key] = value
-        identity = build_user_identity(merged_claims, self.settings)
-        return SessionPrincipal(
-            user_sub=identity["sub"],
-            email=identity["email"],
-            name=identity["name"] or None,
-            roles=list(identity["roles"]),
-            cognito_groups=list(identity["cognito_groups"]),
-            auth_mode=str(identity["auth_mode"] or "cognito_session"),
-            authenticated_at=datetime.now(timezone.utc).isoformat(),
-            server_instance_id=get_server_instance_id(),
-            app_context={},
-        )
+        if result.status_code >= 500:
+            raise Unavailable("Broker handoff unavailable")
+        if result.status_code != 200:
+            raise LoginRejected("auth_error", "Broker handoff refused")
+        payload = result.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise Unavailable("Broker handoff unavailable") from exc
+    if (
+        not isinstance(payload, dict)
+        or payload.get("service") != settings.external_broker_service_id
+        or payload.get("return_url") != auth.callback
+        or payload.get("access_purpose") is not None
+        or not isinstance(payload.get("user"), dict)
+    ):
+        raise LoginRejected("auth_error", "Invalid broker destination or identity")
+    user = build_external_broker_identity(payload["user"], settings)
+    profile = _profile(user, settings.external_broker_login_url)
+    response = RedirectResponse(url=target, status_code=302)
+    auth.browser.establish(request, response, profile.subject, context=profile.context)
+    response.delete_cookie(name, path="/", secure=True, httponly=True, samesite="lax")
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
 
 
-def setup_session_auth(app, settings: ZebraDaySettings) -> CognitoWebSessionConfig:
-    web_session_config = build_web_session_config(settings)
-    configure_session_middleware(app, web_session_config)
-    app.state.web_session_config = web_session_config
-    return web_session_config
-
-
-def setup_cognito_auth(_app, settings: ZebraDaySettings) -> CognitoBinding:
-    """Create a Cognito binding from the configured runtime Cognito settings."""
-    if not is_cognito_available():
-        raise ImportError(
-            "daylily-auth-cognito is required for Cognito authentication. "
-            f"Import error: {get_cognito_import_error()}"
-        )
-    config = _require_cognito_runtime_settings(settings)
-    auth = CognitoTokenVerifier(
-        region=config.region,
-        user_pool_id=config.user_pool_id,
-        app_client_id=config.app_client_id,
-    )
-    return CognitoBinding(
-        settings=settings,
-        config=config,
-        auth=auth,
-        jwks=jwks,
-        web_session_config=build_web_session_config(settings),
-    )
+def _session_user(request: Request) -> dict[str, Any] | None:
+    auth: BrowserAuth = request.app.state.browser_auth
+    if auth.browser.cookie not in request.cookies:
+        return None
+    try:
+        record = auth.browser.current(request)
+    except (AccessDenied, InvalidCredentials):
+        request.state.cognito_auth_reason = "session_expired"
+        return None
+    return {
+        **record.context,
+        "sub": record.identity.subject,
+        "auth_mode": "cognito_session" if auth.login else "external_broker",
+        "service_principal": False,
+        "expires_at": datetime.fromtimestamp(record.expires_at, timezone.utc).isoformat(),
+    }
 
 
 def _has_internal_api_key(request: Request) -> bool:
@@ -687,22 +508,10 @@ def _requires_json_response(request: Request) -> bool:
     return "application/json" in accept and "text/html" not in accept
 
 
-def _session_user(request: Request) -> dict[str, Any] | None:
-    principal = load_session_principal(request)
-    if principal is None:
-        return None
-    settings = getattr(request.app.state, "settings", None)
-    if settings is None:
-        return None
-    return _principal_to_user_context(principal, settings)
-
-
 class CognitoAuthMiddleware(BaseHTTPMiddleware):
     """Session-or-token auth middleware."""
 
-    def __init__(
-        self, app, cognito_auth: CognitoBinding | None, settings: ZebraDaySettings
-    ) -> None:
+    def __init__(self, app, cognito_auth: BrowserAuth | None, settings: ZebraDaySettings) -> None:
         super().__init__(app)
         self.cognito_auth = cognito_auth
         self.settings = settings
@@ -896,19 +705,32 @@ class CognitoAuthMiddleware(BaseHTTPMiddleware):
                 request.state.auth_mode = "ai_agent_token"
                 request.state.authorized_by_email = grant.issued_by_email
                 return await self._continue_authenticated(request, call_next)
-        if self.cognito_auth and auth_header.lower().startswith("bearer "):
-            token = auth_header.split(" ", 1)[1].strip()
+        if (
+            self.cognito_auth
+            and self.cognito_auth.login
+            and auth_header.lower().startswith("bearer ")
+        ):
+            token = auth_header.partition(" ")[2]
             try:
-                claims = self.cognito_auth.auth.verify_token(token)
-            except Exception as exc:
-                _log.warning("Bearer token rejected: %s", exc)
-            else:
-                request.state.user = build_user_identity(dict(claims), self.settings)
-                request.state.auth_mode = "cognito"
-                request.state.authorized_by_email = request.state.user.get(
-                    "email"
-                ) or request.state.user.get("user_id")
-                return await self._continue_authenticated(request, call_next)
+                provider = self.cognito_auth.login.provider
+                if not isinstance(provider, Cognito):
+                    raise AccessDenied("Cognito required")
+                verified = await run_in_threadpool(
+                    provider.verifier.verify_access, token, required_scopes=frozenset()
+                )
+                user = build_user_identity(
+                    {**verified.claims, "sub": verified.subject}, self.settings
+                )
+            except Unavailable:
+                return Response(status_code=503)
+            except AccessDenied:
+                return Response(status_code=403)
+            except InvalidCredentials:
+                return Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})
+            request.state.user = user
+            request.state.auth_mode = "cognito"
+            request.state.authorized_by_email = user["email"]
+            return await self._continue_authenticated(request, call_next)
 
         if _requires_json_response(request):
             return Response(

@@ -102,6 +102,7 @@ def deployment_details(settings: ZebraDaySettings, git: dict[str, str]) -> list[
     from importlib.metadata import version
 
     from zebra_day.client import _declared_dependency_version
+    from zebra_day.web.login_contract import LOGIN_SERVICE_VERSION
 
     rows = [
         ("Installed Zebra Day", version("zebra-day")),
@@ -117,6 +118,8 @@ def deployment_details(settings: ZebraDaySettings, git: dict[str, str]) -> list[
         ("TapDB physical database", settings.tapdb_physical_database),
         ("TapDB schema", settings.tapdb_schema_name),
         ("Authentication", settings.auth_mode),
+        ("LSMC Login target", LOGIN_SERVICE_VERSION),
+        ("Login GUI target", LOGIN_SERVICE_VERSION),
         (
             "Broker service",
             settings.external_broker_service_id

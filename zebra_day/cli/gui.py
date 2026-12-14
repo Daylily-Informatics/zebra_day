@@ -89,10 +89,12 @@ def _running_pid(settings: ZebraDaySettings) -> int | None:
 
 def _ensure_runtime_ready(settings: ZebraDaySettings, auth_mode: str) -> None:
     ZebraDayClient(settings).close()
-    if auth_mode == "cognito":
-        from zebra_day.web.auth import setup_cognito_auth
+    if auth_mode != "none":
+        from dataclasses import replace
 
-        setup_cognito_auth(None, settings)
+        from zebra_day.web.auth import setup_browser
+
+        setup_browser(replace(settings, auth_mode=auth_mode))
 
 
 def _display_url(host: str, port: int, https_enabled: bool) -> str:

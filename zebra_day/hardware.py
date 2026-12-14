@@ -86,7 +86,7 @@ def identify(channel, expected_serial: str) -> dict[str, Any]:
     return verified_identity(identity, serial, expected_serial)
 
 
-def verified_identity(identity, serial, expected_serial):
+def verified_identity(identity, serial, expected_serial) -> dict[str, Any]:
     if identity is None or not serial:
         raise PrinterUnavailable("The printer did not return a model and serial")
     if not expected_serial or serial.casefold() != expected_serial.casefold():
@@ -262,7 +262,7 @@ def restore_settings(fields: dict[str, str], model: str) -> dict[str, str]:
         if fields.get(key) in choices:
             commands[key] = prefix + choices[fields[key]]
     family = model.upper().split("-")[0].split()[0]
-    sensor = {"TRANSMISSIVE": "T", "REFLECTIVE": "R"}.get(fields.get("sensor"))
+    sensor = {"TRANSMISSIVE": "T", "REFLECTIVE": "R"}.get(fields.get("sensor", ""))
     if family in {"ZT230", "ZD421", "ZD621"} and sensor:
         commands["sensor"] = "^JS" + sensor
     dark = re.fullmatch(r"\+?(\d{1,2}(?:\.\d)?)", fields.get("darkness", ""))

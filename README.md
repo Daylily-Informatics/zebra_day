@@ -6,6 +6,7 @@ Before upgrading, [provision lab grants, registry templates and a separate simul
 
 ## What changes in 11.0.0
 
+* **Sign-in** uses Cognito 4 signed cookies. Users sign in again after upgrading. Hosted deployments target LSMC Login and Login GUI 4.5.18. See [browser setup](https://github.com/Daylily-Informatics/zebra_day/blob/11.0.0/zebra_day/docs/upgrade_11.md#configure-browser-sign-in).
 * **Discovery** can group approved addresses by network within a lab. A matching physical serial keeps its Zebra Day identity.
 * **Fleet** and **zday** use the same last reading, refresh allowance and stale window. A failed attempt can coexist with a previous good reading.
 * **Labels** shows the size, density, sample rendering and revision before copying a public design into the private library. Each lab activates its own version.

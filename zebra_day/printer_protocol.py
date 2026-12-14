@@ -112,7 +112,9 @@ def discover_printers(
     )
 
 
-def probe_targets(addresses, *, scan_wait, scan_http_port=None, progress_callback=None):
+def probe_targets(
+    addresses, *, scan_wait, scan_http_port=None, progress_callback=None
+) -> list[dict[str, Any]]:
     """One protocol path for explicit site targets and isolated virtual devices."""
     results: list[dict[str, Any]] = []
     total = len(addresses)

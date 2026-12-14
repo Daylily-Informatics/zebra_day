@@ -8,12 +8,25 @@ Zebra Day 11 requires Python 3.12 or later. Install the release as a unit. Admin
 
 | Package requirement | Role in Zebra Day |
 | --- | --- |
-| `cli-core-yo==3.0.2` | Command registration, configuration selection and child argument forwarding |
+| `cli-core-yo==3.0.3` | Command registration, configuration selection and child argument forwarding |
 | `meridian-euid==2.0.2` | Identifier library shared with TapDB. The Meridian 2 wire specification remains 2.0.0. |
-| `daylily-auth-cognito[web,cli]==3.1.1` | Browser sign-in, daycog configuration and CLI administration. The CLI extra requires CLI Core 3.0.2. |
-| `daylily-tapdb==15.0.0` | Fleet records, issuance profiles, lineage and receipts |
+| `daylily-auth-cognito[web,cli]==4.0.0` | Browser sign-in, daycog configuration and CLI administration. The CLI extra requires CLI Core 3.0.3. |
+| `daylily-tapdb==15.0.2` | Fleet records, issuance profiles, lineage and receipts |
 
-Upgrading the Meridian package leaves saved identifiers and printer P2 values unchanged. TapDB continues to own issuance. The [Cognito 3.1 migration guide](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/3.1.1/MIGRATING_TO_3_0_0.md#browser-cutover) requires a fresh sign-in when leaving the 2.x browser session format.
+Upgrading the Meridian package leaves saved identifiers and printer P2 values unchanged. TapDB continues to own issuance. The [Cognito 4 migration guide](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.0.0/MIGRATING_TO_4_0_0.md) requires a fresh sign-in when leaving the 2.x browser session format.
+
+## Configure browser sign-in
+
+Set `ZEBRA_DAY_PUBLIC_BASE_URL` to the registered HTTPS origin with no path or query. Set `ZEBRA_DAY_SESSION_SECRET` to a dedicated secret with at least 32 random bytes. Keep it stable across workers of that deployment. Use separate keys for separate deployments. Restart in-flight sign-ins and sign in again after this upgrade.
+
+| Authentication mode | Configuration and state |
+| --- | --- |
+| Hosted `external_broker` | Target `lsmc-login` and `login-gui` at **4.5.18**. Both services ship from one release and run separately from Zebra. Configure the service ID, login URL, callback URL, handoff exchange URL, service credential and logout URL. The registered callback must equal the public origin followed by `/auth/lsmc/callback`. Login consumes the one-use handoff. Zebra checks the state, destination, user and roles before issuing its cookie. |
+| Direct `cognito` | Supply region, pool, client ID and the bare Cognito host. Register the origin with `/auth/callback` for sign-in and `/login` for sign-out. All workers must share the same local, writable Zebra state directory on one host. SQLite holds the five-minute PKCE verifier, nonce and return path there. A callback consumes the transaction once. Hosted broker sign-in does not open this file. |
+
+The browser receives a secure, HTTP-only, host-scoped cookie with a signed identity, expiry, email, display name, groups and roles. Signed values are readable. Provider tokens and service credentials stay out of the cookie. Zebra applies the current lab grants on each request. A session lasts at most 12 hours. Direct sessions also expire with the earlier verified token. Logout clears the browser cookie. A copied cookie can remain valid until expiry or signing-key rotation. Rotate the key to invalidate every session for the deployment.
+
+**Admin** and `zday info` display the Login integration targets. They do not query either remote service for its running version.
 
 ## Select one deployment
 
@@ -33,7 +46,7 @@ zday info
 
 ## TapDB 15 ownership and upgrade
 
-A package upgrade leaves the database, assignment registry and printer identifiers alone. Existing installations use the [TapDB 15 operator procedure](https://github.com/Daylily-Informatics/daylily-tapdb/blob/15.0.0/docs/upgrading-to-15.md) under their own migration approvals. Keep the original tenant policy, historical identifiers and issuance profile. An issuance transition needs its own TapDB review and receipt. Pass the exact printer EUID as issued, including when a device reports it in P2. Neither a site prefix nor a printer address grants access.
+A package upgrade leaves the database, assignment registry and printer identifiers alone. Existing installations use the [TapDB 15 operator procedure](https://github.com/Daylily-Informatics/daylily-tapdb/blob/15.0.2/docs/upgrading-to-15.md) under their own migration approvals. Keep the original tenant policy, historical identifiers and issuance profile. An issuance transition needs its own TapDB review and receipt. Pass the exact printer EUID as issued, including when a device reports it in P2. Neither a site prefix nor a printer address grants access.
 
 For an existing target, point the Zebra YAML at the operator-provided TapDB configuration. The runtime uses the selected credential policy, CA file and database signing port for Aurora. The web process releases its fleet and embedded TapDB connections on shutdown.
 
