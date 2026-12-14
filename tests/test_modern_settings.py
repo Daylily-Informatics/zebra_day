@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.runtime_config import configured_data, select_config
 from zebra_day import paths as xdg
 from zebra_day.settings import (
     ZebraDaySettings,
@@ -23,10 +24,9 @@ def _set_xdg(monkeypatch, tmp_path, deployment="stage-1") -> None:
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    monkeypatch.setenv("ZEBRA_DAY_DEPLOYMENT_CODE", deployment)
+    select_config(monkeypatch, tmp_path, deployment)
     monkeypatch.setenv("ZEBRA_DAY_SESSION_SECRET", f"test-secret-{deployment}")
     monkeypatch.setenv("CONDA_DEFAULT_ENV", f"ZEBRA_DAY-{deployment}")
-    monkeypatch.delenv("ZEBRA_DAY_CONFIG_PATH", raising=False)
 
 
 def _default_payload(deployment: str) -> dict:
@@ -35,6 +35,9 @@ def _default_payload(deployment: str) -> dict:
 
 def _write_config(path: Path, deployment: str, payload: dict | None = None) -> dict:
     resolved = payload or _default_payload(deployment)
+    for field, value in configured_data(path.parent, deployment)["tapdb"].items():
+        if field.endswith("_path") and resolved["tapdb"][field] == "":
+            resolved["tapdb"][field] = value
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(resolved, sort_keys=False), encoding="utf-8")
     return resolved
@@ -44,11 +47,14 @@ def test_default_config_template_is_valid_yaml(monkeypatch):
     monkeypatch.setenv("ZEBRA_DAY_SESSION_SECRET", "explicit-test-secret")
     content = build_default_config_template("dev").decode("utf-8")
     payload = yaml.safe_load(content)
-    assert validate_settings_yaml(content) == []
+    assert {
+        f"tapdb.{field} is required"
+        for field in ("config_path", "domain_registry_path", "prefix_ownership_registry_path")
+    }.issubset(validate_settings_yaml(content))
     assert "database_name: zebra-day-dev" in content
     assert "zebra-day-admin: ADMIN" in content
     assert "deployment:" in content
-    assert payload["authentication"]["session_secret_key"]
+    assert not payload["authentication"]["session_secret_key"]
     assert payload["authentication"]["cognito_region"] == ""
     assert payload["authentication"]["cognito_user_pool_id"] == ""
     assert payload["authentication"]["cognito_app_client_id"] == ""
@@ -65,7 +71,7 @@ def test_default_config_template_is_valid_yaml(monkeypatch):
     assert payload["tapdb"]["owner_repo_name"] == "zebra-day"
     assert payload["tapdb"]["domain_code"] == "Z"
     assert "env" not in payload["tapdb"]
-    assert isinstance(payload["tapdb"]["config_path"], str) and payload["tapdb"]["config_path"]
+    assert payload["tapdb"]["config_path"] == ""
     assert payload["tapdb"]["physical_database"] == "tapdb_dev"
     assert isinstance(payload["tapdb"]["domain_registry_path"], str)
     assert isinstance(payload["tapdb"]["prefix_ownership_registry_path"], str)

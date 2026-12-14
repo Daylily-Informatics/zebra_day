@@ -9,6 +9,8 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any, Literal
 
+from daylily_auth_cognito.errors import AccessDenied, InvalidCredentials, Unavailable
+from daylily_auth_cognito.web import auth_error as provider_error
 from daylily_tapdb.revisions import RevisionConflict
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
@@ -16,6 +18,7 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 
 from zebra_day import __version__
 from zebra_day.client import ZebraDayClient
@@ -24,14 +27,10 @@ from zebra_day.observability import ZebraDayObservability
 from zebra_day.settings import ZebraDaySettings
 from zebra_day.web.auth import (
     CognitoAuthMiddleware,
-    CognitoWebAuthError,
-    clear_session_principal,
-    complete_cognito_callback,
+    LoginRejected,
     complete_external_broker_callback,
-    load_session_principal,
-    setup_cognito_auth,
-    setup_session_auth,
-    start_cognito_login,
+    local_target,
+    setup_browser,
     start_external_broker_login,
 )
 from zebra_day.web.chrome import build_chrome_context, resolve_git_metadata
@@ -127,14 +126,21 @@ def create_app(
 
     @asynccontextmanager
     async def _lifespan(app: FastAPI):
-        if not hasattr(app.state, "zebra_day") or app.state.zebra_day is None:
-            app.state.zebra_day = client or ZebraDayClient(resolved_settings)
-        _log.info(
-            "zebra_day web server starting at %s:%s",
-            app.state.local_ip,
-            resolved_settings.port,
-        )
-        yield
+        embedded = app.state.tapdb_gui
+        async with embedded.router.lifespan_context(embedded):
+            service = ZebraDayClient(resolved_settings) if client is None else client
+            app.state.zebra_day = service
+            try:
+                _log.info(
+                    "zebra_day web server starting at %s:%s",
+                    app.state.local_ip,
+                    resolved_settings.port,
+                )
+                yield
+            finally:
+                if client is None:
+                    service.close()
+                del app.state.zebra_day
 
     app = FastAPI(
         title="zebra_day",
@@ -160,18 +166,16 @@ def create_app(
     async def _stale_tapdb_write(_request: Request, exc: RevisionConflict) -> JSONResponse:
         return JSONResponse(status_code=409, content={"detail": str(exc)})
 
-    cognito_binding = None
-    if resolved_settings.auth_mode == "cognito":
-        cognito_binding = setup_cognito_auth(app, resolved_settings)
+    app.state.browser_auth = setup_browser(resolved_settings)
+
+    @app.exception_handler(Unavailable)
+    async def provider_unavailable(request: Request, exc: Unavailable) -> JSONResponse:
+        return provider_error(request, exc)
 
     app.add_middleware(
-        CognitoAuthMiddleware,
-        cognito_auth=cognito_binding,
-        settings=resolved_settings,
+        CognitoAuthMiddleware, cognito_auth=app.state.browser_auth, settings=resolved_settings
     )
     app.add_middleware(RequestLoggingMiddleware)
-    setup_session_auth(app, resolved_settings)
-    app.state.cognito_auth = cognito_binding
 
     app.mount("/static", StaticFiles(directory=str(_STATIC_PATH)), name="static")
     generated_dir = resolved_settings.cache_dir / "generated"
@@ -184,7 +188,21 @@ def create_app(
     templates = Jinja2Templates(directory=str(_TEMPLATES_PATH))
     app.state.templates = templates
 
-    from zebra_day.web.routers import api, ui
+    from zebra_day.web.routers import api, ui, workspace
+
+    @app.exception_handler(PermissionError)
+    async def denied(_request: Request, exc: PermissionError):
+        return JSONResponse({"detail": str(exc)}, status_code=403)
+
+    @app.exception_handler(ValueError)
+    async def invalid(_request: Request, exc: ValueError):
+        return JSONResponse({"detail": str(exc)}, status_code=422)
+
+    @app.exception_handler(KeyError)
+    async def absent(_request: Request, exc: KeyError):
+        return JSONResponse({"detail": str(exc)}, status_code=404)
+
+    app.include_router(workspace.router, prefix="/api/v1", tags=["fleet"])
 
     app.include_router(ui.router)
     app.include_router(api.router, prefix="/api/v1", tags=["api"])
@@ -218,7 +236,16 @@ def create_app(
         return JSONResponse(status_code=200 if backend_ready else 503, content=payload)
 
     @app.get("/health")
-    async def health(request: Request):
+    def health(request: Request):
+        from zebra_day.monitoring import snapshot
+
+        fleet = None
+        if getattr(request.state, "auth_mode", "") == "fleet_observer":
+            try:
+                fleet = snapshot(request.app.state.zebra_day)
+            except Exception:
+                _log.exception("Printer observations unavailable")
+                fleet = {"version": 1, "status": "unavailable"}
         auth_mode = resolved_settings.auth_mode
         return app.state.observability.with_projection(
             request,
@@ -226,6 +253,7 @@ def create_app(
             status="ok",
             payload={
                 "checks": {
+                    **({"printer_fleet": fleet} if fleet is not None else {}),
                     "process": {
                         "status": "ok",
                         "started_at": app.state.observability.started_at,
@@ -253,6 +281,8 @@ def create_app(
         payload = app.state.observability.obs_services_payload(
             auth_mode=resolved_settings.auth_mode
         )
+        if resolved_settings.fleet:
+            payload["capabilities"] = [*payload.get("capabilities", []), "printer_fleet_v1"]
         if getattr(app.state, "tapdb_universal_configured", False):
             fragment = app.state.tapdb_dag_v2_advertisement
             manifest = fragment["dag_v2"]
@@ -347,7 +377,6 @@ def create_app(
 
     @app.get("/auth_health")
     async def auth_health(request: Request):
-        binding = getattr(app.state, "cognito_auth", None)
         user = getattr(request.state, "user", None)
         principal_email = ""
         if isinstance(user, dict):
@@ -360,18 +389,15 @@ def create_app(
         )
         projection, auth_payload = app.state.observability.auth_health_payload(
             auth_mode=resolved_settings.auth_mode,
-            cognito_domain=str(
-                getattr(getattr(binding, "config", None), "cognito_domain", "") or ""
-            ),
-            user_pool_id=str(getattr(getattr(binding, "config", None), "user_pool_id", "") or ""),
-            app_client_id_present=bool(
-                getattr(getattr(binding, "config", None), "app_client_id", "")
-            ),
+            cognito_domain=resolved_settings.cognito_domain,
+            user_pool_id=resolved_settings.cognito_user_pool_id,
+            app_client_id_present=bool(resolved_settings.cognito_app_client_id),
             active_session_count=(
                 None
                 if resolved_settings.auth_mode == "none"
                 else 1
-                if load_session_principal(request)
+                if isinstance(user, dict)
+                and user.get("auth_mode") in {"external_broker", "cognito_session"}
                 else 0
             ),
         )
@@ -384,15 +410,18 @@ def create_app(
 
     @app.get("/auth/login", name="auth_login")
     async def auth_login(request: Request, next: str = "/"):
-        if resolved_settings.auth_mode == "none":
-            return RedirectResponse(url=next or "/", status_code=302)
-        if resolved_settings.auth_mode == "external_broker":
-            try:
-                return start_external_broker_login(request, resolved_settings, next or "/")
-            except ValueError as exc:
-                _log.warning("External broker sign-in is misconfigured: %s", exc)
-                return RedirectResponse(url="/auth/error?reason=auth_error", status_code=302)
-        return start_cognito_login(request, app.state.web_session_config, next or "/")
+        try:
+            target = local_target(next or "/")
+            binding = app.state.browser_auth
+            if binding is None:
+                return RedirectResponse(url=target, status_code=302)
+            if resolved_settings.auth_mode == "external_broker":
+                return start_external_broker_login(request, resolved_settings, target)
+            return await run_in_threadpool(
+                binding.browser.start, binding.direct(), return_path=target
+            )
+        except (ValueError, AccessDenied):
+            return RedirectResponse(url="/auth/error?reason=auth_error", status_code=302)
 
     @app.get("/login", name="login_page", response_class=HTMLResponse)
     async def login_page(request: Request, next: str = "/"):
@@ -406,26 +435,23 @@ def create_app(
         return templates.TemplateResponse(request, "modern/login.html", context, status_code=200)
 
     @app.get("/auth/callback", name="auth_callback")
-    async def auth_callback(request: Request, code: str, state: str | None = None):
-        if resolved_settings.auth_mode == "none":
+    async def auth_callback(request: Request, code: str | None = None, state: str | None = None):
+        binding = app.state.browser_auth
+        if binding is None:
             return RedirectResponse(url="/", status_code=302)
+        if not code or not state:
+            return RedirectResponse(url="/auth/error?reason=state_mismatch", status_code=302)
         try:
-            return await complete_cognito_callback(
-                request,
-                app.state.web_session_config,
-                code,
-                state,
-                app.state.cognito_auth.resolve_principal,
-            )
-        except CognitoWebAuthError as exc:
-            _log.warning("Cognito callback failed: %s", exc)
+            return await run_in_threadpool(binding.browser.finish, request, binding.direct())
+        except LoginRejected as exc:
             reason = _auth_error_reason(exc.reason)
-            return RedirectResponse(url=f"/auth/error?reason={reason}", status_code=302)
-        except ValueError as exc:
-            _log.warning("Cognito callback failed: %s", exc)
-            return RedirectResponse(
-                url="/auth/error?reason=token_validation_failed", status_code=302
-            )
+        except InvalidCredentials as exc:
+            reason = "state_mismatch" if "transaction" in str(exc) else "token_validation_failed"
+        except AccessDenied:
+            reason = "not_authorized"
+        except ValueError:
+            reason = "token_validation_failed"
+        return RedirectResponse(url=f"/auth/error?reason={reason}", status_code=302)
 
     @app.get("/auth/lsmc/callback", name="external_broker_callback")
     async def external_broker_callback(
@@ -442,7 +468,7 @@ def create_app(
                 code=code,
                 state=state,
             )
-        except CognitoWebAuthError as exc:
+        except LoginRejected as exc:
             _log.warning("External broker callback failed: %s", exc)
             return RedirectResponse(
                 url=f"/auth/error?reason={_auth_error_reason(exc.reason)}",
@@ -451,18 +477,12 @@ def create_app(
 
     @app.get("/auth/logout", name="auth_logout")
     async def auth_logout(request: Request):
-        clear_session_principal(request)
-        request.session.clear()
-        if resolved_settings.auth_mode == "none":
+        binding = app.state.browser_auth
+        if binding is None:
             return RedirectResponse(url="/login", status_code=302)
-        if resolved_settings.auth_mode == "external_broker":
-            return RedirectResponse(
-                url=resolved_settings.external_broker_logout_url,
-                status_code=302,
-            )
-        return RedirectResponse(
-            url=app.state.cognito_auth.build_logout_url(request), status_code=302
-        )
+        response = RedirectResponse(url=binding.logout, status_code=302)
+        binding.browser.logout(request, response)
+        return response
 
     @app.post("/auth/logout", name="auth_logout_post")
     async def auth_logout_post(request: Request):

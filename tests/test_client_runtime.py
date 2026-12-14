@@ -10,12 +10,12 @@ import pytest
 import yaml
 
 from tests.fakes import sample_repository
+from tests.runtime_config import configured_data, select_config
 from zebra_day.client import (
     PrinterRecord,
     TapDBFleetRepository,
     ZebraDayApiClient,
     ZebraDayClient,
-    _ensure_prefix_ownership_registry,
     cli_attribution_scope,
 )
 from zebra_day.settings import (
@@ -83,7 +83,9 @@ def test_printer_stale_read_proposal_keeps_original_revision(monkeypatch):
 def test_existing_template_requires_its_original_observed_revision(monkeypatch):
     from daylily_tapdb.revisions import RevisionConflict
 
-    loaded = SimpleNamespace(uid="template-uid", record_revision=4, json_addl={}, euid="template-euid")
+    loaded = SimpleNamespace(
+        uid="template-uid", record_revision=4, json_addl={}, euid="template-euid"
+    )
 
     class Query:
         def filter(self, *_conditions):
@@ -106,13 +108,17 @@ def test_existing_template_requires_its_original_observed_revision(monkeypatch):
     repository.settings = SimpleNamespace(tapdb_client_id="zebra-day")
     repository._session = lambda *, commit: session_scope()
     repository._generic_instance = SimpleNamespace(
-        category="category", type="type", subtype="subtype", name="name",
+        category="category",
+        type="type",
+        subtype="subtype",
+        name="name",
         is_deleted=SimpleNamespace(is_=lambda _value: None),
     )
     monkeypatch.setattr(
         "zebra_day.client._tapdb_import",
         lambda _module: SimpleNamespace(
-            ObjectSelector=lambda **kwargs: kwargs, update_object=update_object,
+            ObjectSelector=lambda **kwargs: kwargs,
+            update_object=update_object,
         ),
     )
 
@@ -124,8 +130,8 @@ def test_existing_template_requires_its_original_observed_revision(monkeypatch):
 
 
 def test_repository_write_requires_explicit_scope_and_refreshes_operation_id():
-    from daylily_tapdb.security_context import Attribution
-    from daylily_tapdb.security_context import invocation_attribution
+    from daylily_tapdb.security_context import Attribution, invocation_attribution
+
     from zebra_day.client import attribution_scope
 
     observed = []
@@ -146,8 +152,12 @@ def test_repository_write_requires_explicit_scope_and_refreshes_operation_id():
     assert observed == [(False, None)]
 
     actor = Attribution(
-        actor_kind="service", actor_issuer="zebra-day", actor_subject="zebra-day:collector",
-        service_identity="zebra-day", request_id="invocation-1", operation_id="initial",
+        actor_kind="service",
+        actor_issuer="zebra-day",
+        actor_subject="zebra-day:collector",
+        service_identity="zebra-day",
+        request_id="invocation-1",
+        operation_id="initial",
     )
     with attribution_scope(actor):
         with repository._session(commit=True):
@@ -163,19 +173,25 @@ def test_repository_write_requires_explicit_scope_and_refreshes_operation_id():
 
 
 def test_cli_write_scope_requires_declared_native_envelope(monkeypatch, tmp_path):
-    monkeypatch.setattr(
-        "zebra_day.client.get_context", lambda: SimpleNamespace(invocation={})
-    )
+    monkeypatch.setattr("zebra_day.client.get_context", lambda: SimpleNamespace(invocation={}))
     with pytest.raises(RuntimeError, match="--attribution"):
         with cli_attribution_scope():
             pass
 
     path = tmp_path / "attribution.json"
-    path.write_text(json.dumps({
-        "actor_kind": "human", "actor_issuer": "https://issuer.example",
-        "actor_subject": "canonical-user", "service_identity": "zebra-day",
-        "request_id": "cli-invocation", "operation_id": "initial",
-    }), encoding="utf-8")
+    path.write_text(
+        json.dumps(
+            {
+                "actor_kind": "human",
+                "actor_issuer": "https://issuer.example",
+                "actor_subject": "canonical-user",
+                "service_identity": "zebra-day",
+                "request_id": "cli-invocation",
+                "operation_id": "initial",
+            }
+        ),
+        encoding="utf-8",
+    )
     monkeypatch.setattr(
         "zebra_day.client.get_context",
         lambda: SimpleNamespace(invocation={"attribution": str(path)}),
@@ -197,9 +213,7 @@ def test_cli_write_scope_requires_declared_native_envelope(monkeypatch, tmp_path
             pass
         with repository._session(commit=True):
             pass
-    assert [actor.actor_subject for _, actor in observed] == [
-        "canonical-user", "canonical-user"
-    ]
+    assert [actor.actor_subject for _, actor in observed] == ["canonical-user", "canonical-user"]
     assert observed[0][1].request_id == observed[1][1].request_id == "cli-invocation"
     assert observed[0][1].operation_id != observed[1][1].operation_id
 
@@ -217,12 +231,12 @@ def _set_xdg(monkeypatch, tmp_path, deployment="local") -> None:
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    monkeypatch.setenv("ZEBRA_DAY_DEPLOYMENT_CODE", deployment)
+    select_config(monkeypatch, tmp_path, deployment)
     monkeypatch.setenv("ZEBRA_DAY_SESSION_SECRET", f"test-secret-{deployment}")
     config_path = tmp_path / "config" / "zebra_day" / f"zebra-day-config-{deployment}.yaml"
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(
-        build_default_config_template(deployment).decode("utf-8"),
+        yaml.safe_dump(configured_data(tmp_path, deployment), sort_keys=False),
         encoding="utf-8",
     )
 
@@ -237,6 +251,20 @@ def test_direct_client_fails_fast_without_tapdb(monkeypatch, tmp_path):
     settings = ZebraDaySettings.from_context()
     with pytest.raises(FileNotFoundError):
         ZebraDayClient(settings=settings)
+
+
+def _tenant_policy():
+    return {"tenant_id": None, "additional_tenant_ids": [], "allow_global_claims": True}
+
+
+def _target_details(settings):
+    return {
+        **_tenant_policy(),
+        "config_path": settings.tapdb_config_path,
+        "domain_code": settings.tapdb_domain_code,
+        "owner_repo_name": settings.tapdb_owner_repo_name,
+        "issuance_profile": {"mode": "canonical", "version": 1},
+    }
 
 
 def test_tapdb_fleet_repository_builds_connection_with_zebra_scope(monkeypatch, tmp_path):
@@ -255,7 +283,7 @@ def test_tapdb_fleet_repository_builds_connection_with_zebra_scope(monkeypatch, 
     )
     _write_config(config_path, "local", payload)
     tapdb_config_path.parent.mkdir(parents=True, exist_ok=True)
-    tapdb_config_path.write_text("tapdb: {}\n", encoding="utf-8")
+    tapdb_config_path.write_text(yaml.safe_dump({"target": _tenant_policy()}))
     monkeypatch.setenv("ZEBRA_DAY_CONFIG_PATH", str(config_path))
     settings = ZebraDaySettings.from_context()
 
@@ -280,6 +308,7 @@ def test_tapdb_fleet_repository_builds_connection_with_zebra_scope(monkeypatch, 
                     "password": "pw",
                     "database": "zebra_day",
                     "schema_name": settings.tapdb_schema_name,
+                    **_target_details(settings),
                     "engine_type": "local",
                 }
             )
@@ -291,6 +320,8 @@ def test_tapdb_fleet_repository_builds_connection_with_zebra_scope(monkeypatch, 
     repository.settings = settings
     repository._build_connection()
 
+    assert captured["allow_global_rows"] is True
+    assert captured["config_identity"] == str(tapdb_config_path)
     assert captured["domain_code"] == DEFAULT_MERIDIAN_DOMAIN_CODE
     assert captured["owner_repo_name"] == DEFAULT_TAPDB_OWNER_REPO
     assert captured["schema_name"] == settings.tapdb_schema_name
@@ -317,7 +348,7 @@ def test_tapdb_fleet_repository_uses_explicit_compose_target(monkeypatch, tmp_pa
     )
     _write_config(config_path, "local", payload)
     tapdb_config_path.parent.mkdir(parents=True, exist_ok=True)
-    tapdb_config_path.write_text("target: {}\n", encoding="utf-8")
+    tapdb_config_path.write_text(yaml.safe_dump({"target": _tenant_policy()}))
     monkeypatch.setenv("ZEBRA_DAY_CONFIG_PATH", str(config_path))
     settings = ZebraDaySettings.from_context()
     captured: dict[str, object] = {}
@@ -338,6 +369,7 @@ def test_tapdb_fleet_repository_uses_explicit_compose_target(monkeypatch, tmp_pa
                 get_db_config=lambda **kwargs: (
                     get_db_calls.append(kwargs)
                     or {
+                        **_target_details(settings),
                         "engine_type": "compose",
                         "host": "postgres",
                         "port": "5432",
@@ -385,7 +417,7 @@ def test_tapdb_fleet_repository_passes_explicit_aurora_auth_fields(monkeypatch, 
     )
     _write_config(config_path, "local", payload)
     tapdb_config_path.parent.mkdir(parents=True, exist_ok=True)
-    tapdb_config_path.write_text("target: {}\n", encoding="utf-8")
+    tapdb_config_path.write_text(yaml.safe_dump({"target": _tenant_policy()}))
     monkeypatch.setenv("ZEBRA_DAY_CONFIG_PATH", str(config_path))
     settings = ZebraDaySettings.from_context()
     captured: dict[str, object] = {}
@@ -403,6 +435,7 @@ def test_tapdb_fleet_repository_passes_explicit_aurora_auth_fields(monkeypatch, 
         if module_name == "daylily_tapdb.cli.db_config":
             return SimpleNamespace(
                 get_db_config=lambda **_kwargs: {
+                    **_target_details(settings),
                     "engine_type": "aurora",
                     "host": "db.example.com",
                     "hostaddr": "10.0.1.23",
@@ -432,58 +465,29 @@ def test_tapdb_fleet_repository_passes_explicit_aurora_auth_fields(monkeypatch, 
     assert captured["secret_arn"] is None
 
 
-def test_ensure_prefix_ownership_registry_claims_zebra_prefix(monkeypatch, tmp_path):
-    registry_path = tmp_path / "prefix_ownership_registry.json"
-    registry_path.write_text(
+def test_registry_requires_a_preassigned_zebra_prefix(tmp_path):
+    from daylily_tapdb.governance import assert_prefix_owner_repo_name
+
+    path = tmp_path / "ownership.json"
+    path.write_text(
         json.dumps(
-            {
-                "version": "0.4.0",
-                "ownership": {
-                    "Z": {
-                        "SYS": {"issuer_app_code": "daylily-tapdb"},
-                    }
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    result = _ensure_prefix_ownership_registry(
-        owner_repo_name="zebra-day",
-        domain_code="Z",
-        prefixes=["zgx", "ZGX", ""],
-        registry_path=registry_path,
-    )
-
-    assert result == registry_path.resolve()
-    payload = json.loads(registry_path.read_text(encoding="utf-8"))
-    assert payload["ownership"]["Z"]["SYS"]["issuer_app_code"] == "daylily-tapdb"
-    assert payload["ownership"]["Z"]["ZGX"]["issuer_app_code"] == "zebra-day"
-
-
-def test_ensure_prefix_ownership_registry_rejects_conflicting_owner(tmp_path):
-    registry_path = tmp_path / "prefix_ownership_registry.json"
-    registry_path.write_text(
-        json.dumps(
-            {
-                "version": "0.4.0",
-                "ownership": {
-                    "Z": {
-                        "ZGX": {"issuer_app_code": "other-app"},
-                    }
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    with pytest.raises(RuntimeError, match="claimed by 'other-app', not 'zebra-day'"):
-        _ensure_prefix_ownership_registry(
-            owner_repo_name="zebra-day",
-            domain_code="Z",
-            prefixes=["ZGX"],
-            registry_path=registry_path,
+            {"version": "0.4.0", "ownership": {"Z": {"SYS": {"issuer_app_code": "daylily-tapdb"}}}}
         )
+    )
+    with pytest.raises(ValueError):
+        assert_prefix_owner_repo_name("Z", "ZGX", "zebra-day", path=path)
+    assert "ZGX" not in json.loads(path.read_text())["ownership"]["Z"]
+
+
+def test_registry_rejects_conflicting_owner():
+    from daylily_tapdb.governance import assert_prefix_owner_repo_name
+
+    path = (
+        Path(__file__).resolve().parents[1] / "zebra_day" / "etc" / "prefix_ownership_registry.json"
+    )
+    assert assert_prefix_owner_repo_name("Z", "ZGX", "zebra-day", path=path) == "zebra-day"
+    with pytest.raises(ValueError, match="owned by"):
+        assert_prefix_owner_repo_name("Z", "ZGX", "other-app", path=path)
 
 
 def test_packaged_registry_fixtures_match_zebra_prefix_ownership():
@@ -501,94 +505,42 @@ def test_packaged_registry_fixtures_match_zebra_prefix_ownership():
     assert prefix_registry["ownership"]["Z"]["ZGX"]["issuer_app_code"] == "zebra-day"
 
 
-def test_seed_templates_claims_prefixes_before_loader_seed(monkeypatch, tmp_path):
+def test_seed_templates_delegates_registry_and_attribution_to_tapdb(monkeypatch, tmp_path):
+    from zebra_day.cli import tapdb
+
     _set_xdg(monkeypatch, tmp_path)
     settings = ZebraDaySettings.from_context()
-    repo = object.__new__(TapDBFleetRepository)
-    repo.settings = settings
+    calls = []
+    attribution = str(tmp_path / "actor.json")
+    monkeypatch.setattr(
+        tapdb, "get_context", lambda: SimpleNamespace(invocation={"attribution": attribution})
+    )
 
-    captured: dict[str, object] = {}
-    executed: list[dict[str, str]] = []
+    def capture(cmd, env):
+        calls.append((cmd, env))
+        return SimpleNamespace(returncode=0)
 
-    class _Result:
-        def scalar_one_or_none(self):
-            return None
-
-    class _Session:
-        def execute(self, _statement, params):
-            executed.append(dict(params))
-            return _Result()
-
-    class _Scope:
-        def __enter__(self):
-            return _Session()
-
-        def __exit__(self, exc_type, exc, tb):
-            return False
-
-    repo._session = lambda *, commit: _Scope()
-
-    def fake_claim(**kwargs):
-        captured["claim_kwargs"] = kwargs
-        return tmp_path / "claimed.json"
-
-    def fake_import(module_name: str):
-        if module_name == "daylily_tapdb.templates.loader":
-            return SimpleNamespace(
-                find_tapdb_core_config_dir=lambda: tmp_path / "core",
-                seed_templates=lambda session, templates, overwrite, **kwargs: captured.update(
-                    {
-                        "seed_session": session,
-                        "template_count": len(templates),
-                        "overwrite": overwrite,
-                        "seed_kwargs": kwargs,
-                    }
-                ),
-            )
-        if module_name == "daylily_tapdb.euid":
-            return SimpleNamespace(
-                GENERIC_TEMPLATE_PREFIX="TPX",
-                GENERIC_INSTANCE_LINEAGE_PREFIX="LNX",
-                AUDIT_LOG_PREFIX="ALG",
-            )
-        raise AssertionError(f"unexpected import request: {module_name}")
-
-    monkeypatch.setattr("zebra_day.client._ensure_prefix_ownership_registry", fake_claim)
-    monkeypatch.setattr("zebra_day.client._tapdb_import", fake_import)
-
-    repo._seed_templates()
-
-    assert captured["claim_kwargs"]["owner_repo_name"] == "zebra-day"
-    assert captured["claim_kwargs"]["domain_code"] == "Z"
-    assert "ZGX" in captured["claim_kwargs"]["prefixes"]
-    assert isinstance(captured["seed_session"], _Session)
-    assert captured["template_count"] > 0
-    assert captured["overwrite"] is False
-    assert captured["seed_kwargs"]["prefix_registry_path"] == str(tmp_path / "claimed.json")
-    assert {
-        "entity": "generic_template",
-        "domain_code": "Z",
-        "owner_repo_name": "zebra-day",
-        "prefix": "ZGX",
-    } in executed
-    assert {
-        "entity": "generic_template",
-        "domain_code": "Z",
-        "owner_repo_name": "zebra-day",
-        "prefix": "TPX",
-    } not in executed
-    assert {
-        "entity": "generic_instance_lineage",
-        "domain_code": "Z",
-        "owner_repo_name": "zebra-day",
-        "prefix": "LNX",
-    } in executed
-    assert {
-        "entity": "audit_log",
-        "domain_code": "Z",
-        "owner_repo_name": "zebra-day",
-        "prefix": "ALG",
-    } in executed
+    monkeypatch.setattr(tapdb.subprocess, "run", capture)
+    tapdb.prepare_templates()
+    ((command, env),) = calls
+    assert command[:9] == [
+        "tapdb",
+        "--config",
+        str(settings.tapdb_config_path),
+        "--client-id",
+        settings.tapdb_client_id,
+        "--database-name",
+        settings.tapdb_database_name,
+        "--attribution",
+        attribution,
+    ]
+    assert command[9:13] == ["db", "data", "seed", "--config"]
+    pack = Path(command[13]) / "zebra_day" / "templates.json"
+    assert json.loads(pack.read_text())
+    assert command[14:] == ["--include-workflow"]
+    assert env["TAPDB_PREFIX_REGISTRY_PATH"] == str(settings.tapdb_prefix_ownership_registry_path)
+    assert env["TAPDB_OWNER_REPO"] == settings.tapdb_owner_repo_name
+    assert env["TAPDB_DOMAIN_CODE"] == settings.tapdb_domain_code
 
 
 def test_template_lookup_uses_explicit_domain_code(monkeypatch, tmp_path):
@@ -651,23 +603,35 @@ def test_api_client_forwards_original_printer_revision():
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
-            return httpx.Response(200, json={
-                "printer_euid": "printer-from-service", "lab": "default",
-                "ip_address": "192.0.2.10", "record_revision": 3,
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "printer_euid": "printer-from-service",
+                    "lab": "default",
+                    "ip_address": "192.0.2.10",
+                    "record_revision": 3,
+                },
+            )
         observed.append(json.loads(request.content))
-        return httpx.Response(200, json={
-            "printer_euid": "printer-from-service", "lab": "default",
-            "ip_address": "192.0.2.10", "record_revision": 4,
-        })
+        return httpx.Response(
+            200,
+            json={
+                "printer_euid": "printer-from-service",
+                "lab": "default",
+                "ip_address": "192.0.2.10",
+                "record_revision": 4,
+            },
+        )
 
     transport = httpx.MockTransport(handler)
     client = httpx.Client(base_url="https://example.test", transport=transport)
     api_client = ZebraDayApiClient("https://example.test", client=client)
     original = api_client.get_printer("printer-from-service", "default")
     updated = api_client.update_printer_metadata(
-        "default", "printer-from-service",
-        expected_revision=original.record_revision, notes="curated",
+        "default",
+        "printer-from-service",
+        expected_revision=original.record_revision,
+        notes="curated",
     )
     assert observed == [{"expected_revision": 3, "notes": "curated"}]
     assert updated.record_revision == 4

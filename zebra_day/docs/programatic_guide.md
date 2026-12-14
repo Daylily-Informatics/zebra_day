@@ -50,7 +50,25 @@ with ZebraDayApiClient(os.environ["ZEBRA_URL"], api_key=os.environ["ZEBRA_TOKEN"
 print(receipt["job_id"], receipt["job_euid"], receipt["status"], receipt["success"])
 ```
 
-The equivalent HTTP request is a JSON `POST /api/v1/print` with `Authorization: Bearer <issued token>`. To use a saved label template, supply `label_zpl_style` and any fields that template uses (`uid_barcode`, `alt_a` through `alt_f`). Raw `zpl_content` takes precedence. When the style is omitted, Zebra Day tries the printer's default profile and then its first assigned profile. A template or raw ZPL is required. `copies` defaults to 1 and accepts 1 through 100. Zebra Day sends the supplied format once per copy. If your raw ZPL sets its own print quantity, account for that too.
+The equivalent HTTP request is a JSON `POST /api/v1/print` with `Authorization: Bearer <issued token>`. To use a saved label template, supply `label_zpl_style` and any fields that template uses (`uid_barcode`, `alt_a` through `alt_f`). Raw `zpl_content` takes precedence. When the style is omitted, the printer needs an explicit default profile. One-off ZPL also requires the lab’s raw permission. For versioned designs, supply named inputs in the JSON object `values`. `copies` defaults to 1 and accepts 1 through 100. Zebra Day sends the supplied format once per copy. If your raw ZPL sets its own print quantity, account for that too.
+
+## Lab access and label versions
+
+Use `GET /api/v1/fleet/scope` for the caller’s available labs and grants. Use `GET /api/v1/fleet/{lab}` for registered and shared printers. Choose an active destination. The [fleet setup guide](fleet_setup.md) describes integration grants and the transition from existing templates to private versions.
+
+Use `POST /api/v1/print/resolve` with the intended payload to see the resolved printer, artwork and version. To bind submission to this preview, include the resolve response as `preview` on the print request. If the version, destination, rendered source or copy count changes, resolve again and review the change before submitting.
+
+## Fleet operations
+
+All paths below are relative to `/api/v1/fleet/{lab}`. Use a principal with the corresponding lab permission.
+
+| Request | Effect |
+| --- | --- |
+| `POST /discovery` with `{"groups":["Floor","Bench"]}` | A manager selects named networks. Omitting `groups` selects every approved address. An empty array or unknown group is rejected. The result reports unique addresses checked, per-group target and reply counts, and the matching names on each reply. |
+| `GET /api/v1/fleet/{lab}` | Read stored observations without a hardware request. Compare `observed_at`, `last_attempt`, `state`, `faults`, `waiting` and `next`. |
+| `POST /printers/{printer_euid}/refresh` | Request one reading under the home site’s rate limit. A waiting response includes the next eligible time. |
+| `GET /labels` | List visible versions and public entries. Designers also see `review` for packaged ZPL files requiring review. |
+| `POST /labels/import` with `{"key":"tube-id","revision":1,"activate":false}` | Save the displayed public revision as a private draft. Include `previous` with the latest private edition ID for an update. A revision conflict returns 409. Activation requires the lab’s grant. |
 
 ## Print receipts and retries
 
@@ -60,15 +78,18 @@ Zebra Day claims the request in TapDB before sending. The returned `job_id` is t
 | --- | --- | --- |
 | `dispatch_pending` | `false` | The claim exists. Its final dispatch outcome has not been recorded. A replay may see this state. |
 | `submitted` | `true` | The service connected on TCP 9100 and completed the socket write for each requested copy. Physical label completion is outside this receipt. |
+| `not_sent` | `false` | No printer write began. The identity read, printhead comparison or observation save failed. Resolve the cause before requesting another label. |
 | `dispatch_unknown` | `false` | A send raised an exception. The printer may have received some or all of a label, or earlier copies in the job. |
 
 HTTP 200 can carry any of these recorded outcomes. Read the JSON `status` and `success` fields. If the response is lost, request `GET /api/v1/print/jobs/{request_id}` with the original UUID. The lookup returns the job outcome and omits rendered label content. Replaying the same UUID and identical intent returns the existing record without another dispatch. A different payload under that UUID gets HTTP 409. A new UUID is a new print instruction.
 
-The GUI uses the same receipt. It generates the request UUID before submitting, keeps it in the print page URL for recovery, and shows **Print submitted** only for a successful `submitted` receipt. Opening the job link performs a read.
+The GUI creates a UUID at preview and shows it with the submission outcome. Open **Jobs** in the selected lab to find the saved receipt. A pending or uncertain request can already have reached the printer.
 
 A 404 on the job lookup means that request UUID was not found. When recovering a submission, keep the original UUID and payload. A 404 on submission can mean the lab/printer or template could not be resolved. HTTP 422 reports request validation errors and HTTP 429 reports the service rate limit.
 
-## Edit a printer or template
+## Edit a printer or existing catalogue template
+
+The mutable template routes in this table are for the existing catalogue. In a versioned lab, use **Labels** to save new editions and activate one for the lab.
 
 Read the specific object, then send back its `record_revision` as `expected_revision`. A conflict (409) requires reading the new revision and deciding how to apply the intended edit.
 
@@ -124,7 +145,7 @@ A lab without printers or a printer ID outside the requested lab returns HTTP 40
 ## Discovery, rendering and application integrations
 
 - `POST /api/v1/labs` creates a lab with a `lab` code and optional `display_name` and `description`. `POST /api/v1/labs/{lab}/discover` accepts `ip_stub`, optional `scan_wait` in seconds, and an optional `scan_http_port`. This scan runs on the server and writes discovered records and observations.
-- `POST /api/v1/labs/{lab}/printers/{printer_euid}/sync` queries the stored device's identity and serial. It records an observation, fills missing identity fields and records differences with curated values.
+- `POST /api/v1/labs/{lab}/printers/{printer_euid}/sync` queries the stored device's identity and serial. It requests a rate-limited observation for the registered identity. Discovery owns changes of address.
 - `POST /api/v1/print/resolve` resolves the destination and ZPL. `POST /api/v1/render` returns ZPL and a generated PNG URL, and `POST /api/v1/render/png` returns PNG bytes. Use a template or raw ZPL for rendering. These endpoints do not dispatch a job.
 - The structured private-label API accepts label lines, an optional barcode and a supported size (`2x1` or `2x2` inches). `POST /api/v1/private-labels/render/png` and `POST /api/v1/private-labels/render/pdf` return downloads. `POST /api/v1/private-labels/print` requires a request UUID, lab, active socket printer EUID, DPI (203, 300 or 600) and label. It uses the tracked dispatch path and omits rendered ZPL from the response.
 - Dayhoff configures distinct caller scopes. Bloom's print credential and Atlas's private-label credential grant different route sets. Use a credential issued for the integration. The running service exposes its request and response schema at `/openapi.json` under its access policy.

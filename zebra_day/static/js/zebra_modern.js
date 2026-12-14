@@ -17,6 +17,24 @@ function newZebraOperationId() {
     return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
 }
 
+// Keep only the ID across navigation. Never persist label contents or device metadata.
+function zebraOperation(key) {
+    const storageKey = "zebra-operation:" + key;
+    return {
+        current: () => sessionStorage.getItem(storageKey),
+        begin() {
+            if (this.current()) throw Error("Review the previous operation before starting another.");
+            const id = newZebraOperationId();
+            sessionStorage.setItem(storageKey, id);
+            return id;
+        },
+        finish(id, status) {
+            if (["sent", "submitted", "not_sent", "reviewed"].includes(status)
+                    && this.current() === id) sessionStorage.removeItem(storageKey);
+        }
+    };
+}
+
 // DOM Ready
 document.addEventListener('DOMContentLoaded', function() {
     initMobileMenu();

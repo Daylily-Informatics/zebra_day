@@ -7,14 +7,12 @@ from typing import TYPE_CHECKING
 import typer
 from cli_core_yo import ccyo_out
 
-from zebra_day.cli._registry_v2 import REQUIRED, register_group_commands
+from zebra_day.cli._commands import REQUIRED, register_group_commands
 from zebra_day.settings import ZebraDaySettings
 
 if TYPE_CHECKING:
     from cli_core_yo.registry import CommandRegistry
     from cli_core_yo.spec import CliSpec
-
-logs_app = typer.Typer(help="Inspect zebra_day log files")
 
 
 def _latest_log(settings: ZebraDaySettings):
@@ -22,14 +20,12 @@ def _latest_log(settings: ZebraDaySettings):
     return logs[0] if logs else None
 
 
-@logs_app.command("path")
 def path() -> None:
     """Print the zebra_day GUI log directory."""
     settings = ZebraDaySettings.from_context()
     ccyo_out.print_text(str(settings.logs_dir))
 
 
-@logs_app.command("latest")
 def latest() -> None:
     """Print the most recent zebra_day GUI log file path."""
     settings = ZebraDaySettings.from_context()
@@ -40,7 +36,6 @@ def latest() -> None:
     ccyo_out.print_text(str(latest_file))
 
 
-@logs_app.command("show")
 def show(
     lines: int = typer.Option(80, "--lines", "-n", help="Number of lines to show"),
 ) -> None:

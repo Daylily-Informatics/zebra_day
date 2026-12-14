@@ -34,16 +34,6 @@ _ZDAY_ENV_BASE="ZEBRA_DAY"
 _ZDAY_PYTHON=""
 _ZDAY_ENV_FILE="${ZEBRA_DAY_PROJECT_ROOT}/environment.yaml"
 
-_zday_sanitize_deployment_code() {
-    local raw_value="$1"
-    local sanitized=""
-    sanitized="$(printf '%s' "$raw_value" | LC_ALL=C sed -E 's/[^A-Za-z0-9-]+/-/g; s/^-+//; s/-+$//')"
-    if [[ -z "$sanitized" ]]; then
-        sanitized="local"
-    fi
-    printf '%s\n' "$sanitized"
-}
-
 _zday_validate_deploy_name() {
     local deploy_name="$1"
     if [[ ! "$deploy_name" =~ ^[A-Za-z0-9-]{2,24}$ ]]; then
@@ -67,7 +57,13 @@ _zday_deployment_code="$1"
 if ! _zday_validate_deploy_name "${_zday_deployment_code}"; then
     return 1
 fi
-_zday_deployment_code="$(_zday_sanitize_deployment_code "${_zday_deployment_code}")"
+for _zday_input in "${ZEBRA_DAY_DEPLOYMENT_CODE-}" "${DEPLOYMENT_CODE-}" "${LSMC_DEPLOYMENT_CODE-}"; do
+    if [[ -n "$_zday_input" && "$_zday_input" != "$_zday_deployment_code" ]]; then
+        echo "Conflicting deployment. Clear the previous deployment before activating $_zday_deployment_code."
+        return 1
+    fi
+done
+unset _zday_input
 _ZDAY_ENV_NAME="${_ZDAY_ENV_BASE}-${_zday_deployment_code}"
 
 echo -e "${_BLUE}Activating zebra_day environment...${_NC}"
@@ -77,7 +73,7 @@ if ! command -v conda >/dev/null 2>&1; then
     return 1
 fi
 
-source "$(conda info --base)/etc/profile.d/conda.sh" 2>/dev/null || true
+source "$(conda info --base)/etc/profile.d/conda.sh" || return 1
 
 if _zday_env_exists "${_ZDAY_ENV_NAME}"; then
     echo -e "  ${_GREEN}✓${_NC} Activating conda environment: ${_ZDAY_ENV_NAME}"
@@ -94,12 +90,10 @@ if [[ "${CONDA_DEFAULT_ENV:-}" != "${_ZDAY_ENV_NAME}" ]]; then
     return 1
 fi
 
-if [[ -n "${CONDA_PREFIX:-}" ]] && [[ -d "${CONDA_PREFIX}/bin" ]]; then
-    export PATH="${CONDA_PREFIX}/bin:$PATH"
-    _ZDAY_PYTHON="${CONDA_PREFIX}/bin/python"
-else
-    _ZDAY_PYTHON="python"
-fi
+export ZEBRA_DAY_PROJECT_ROOT
+export ZEBRA_DAY_DEPLOYMENT_CODE="$_zday_deployment_code"
+export ZEBRA_DAY_ACTIVE=1
+_ZDAY_PYTHON="${CONDA_PREFIX}/bin/python"
 
 if [[ ! -x "${_ZDAY_PYTHON}" ]]; then
     echo -e "  ${_YELLOW}✗${_NC} Missing python interpreter in ${CONDA_PREFIX:-<unset>}"
@@ -117,9 +111,10 @@ echo -e "  ${_GREEN}✓${_NC} Deployment env: ${_ZDAY_ENV_NAME}"
 echo -e "  ${_GREEN}✓${_NC} CONDA_DEFAULT_ENV=${CONDA_DEFAULT_ENV}"
 echo
 echo "  Next:"
-echo "    zday config init"
+echo "    Set ZEBRA_DAY_CONFIG_PATH to the absolute service YAML path."
+echo "    For a new installation, run zday config init and supply the TapDB paths."
 echo "    zday config status"
-echo "    zday gui start"
+echo '    zday gui start --cert "$TLS_CERT" --key "$TLS_KEY"'
 
 unset _zday_deployment_code
 unset _ZDAY_ENV_NAME

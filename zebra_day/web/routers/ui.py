@@ -4,19 +4,19 @@ from __future__ import annotations
 
 import json
 import time
-from collections import Counter
 from contextvars import copy_context
 from queue import Empty, Queue
 from threading import Thread
 from typing import Any
-from uuid import uuid4
 from urllib.parse import quote
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
 
+from zebra_day.label_library import library
 from zebra_day.rbac import ADMIN_ALLOWED_ROLES, has_any_role
-from zebra_day.web.chrome import build_effective_config_rows
+from zebra_day.web.chrome import build_effective_config_rows, deployment_details
 
 router = APIRouter()
 
@@ -76,48 +76,24 @@ def _client(request: Request):
     return request.app.state.zebra_day
 
 
-def _labs_dict(client, labs) -> dict[str, Any]:
-    payload = {
-        lab: {"lab_display_name": lab.replace("-", " ").title(), "printers": {}}
-        for lab in labs
-    }
-    for printer in client.list_printers():
-        if printer.lab in payload:
-            values = dict(printer.to_payload())
-            values["printer_euid"] = values.pop("euid", "")
-            values.pop("printer_id", None)
-            payload[printer.lab]["printers"][values["printer_euid"]] = values
-    return payload
+def workbench(request, page, lab=""):
+    context = get_modern_context(request, active_page=page, home_lab=lab)
+    return _templates(request).TemplateResponse(request, "modern/workspace.html", context)
 
 
 @router.get("/", response_class=HTMLResponse)
 def dashboard(request: Request):
-    client = _client(request)
-    labs = client.list_labs()
-    printers = client.list_printers()
-    printer_counts = Counter(printer.lab for printer in printers)
-    template_count = len(client.list_templates())
-    stats = {
-        "total_labs": len(labs),
-        "total_printers": len(printers),
-        "online_printers": 0,
-        "total_templates": template_count,
-    }
-    context = get_modern_context(
-        request,
-        active_page="dashboard",
-        labs=labs,
-        labs_summary=[
-            {
-                "lab": lab,
-                "display_name": lab.replace("-", " ").title(),
-                "printer_count": printer_counts[lab],
-            }
-            for lab in labs
-        ],
-        stats=stats,
-    )
-    return _templates(request).TemplateResponse(request, "modern/dashboard.html", context)
+    return workbench(request, "dashboard")
+
+
+@router.get("/discovery", response_class=HTMLResponse)
+def discovery(request: Request):
+    return workbench(request, "discovery")
+
+
+@router.get("/jobs", response_class=HTMLResponse)
+def jobs(request: Request):
+    return workbench(request, "jobs")
 
 
 @router.get("/admin", response_class=HTMLResponse)
@@ -132,9 +108,10 @@ def admin(request: Request):
     context = get_modern_context(
         request,
         active_page="admin",
+        deployment_details=deployment_details(settings, request.app.state.git_metadata),
         labs=labs,
         printer_count=len(client.list_printers()),
-        template_count=len(client.list_templates()),
+        template_count=sum(len(library(client, lab)) for lab in labs),
         config_rows=build_effective_config_rows(settings),
         auth_summary={
             "mode": settings.auth_mode,
@@ -156,69 +133,55 @@ def admin(request: Request):
 
 @router.get("/printers", response_class=HTMLResponse)
 def printers_index(request: Request):
-    client = _client(request)
-    labs = client.list_labs()
-    printers = client.list_printers()
-    context = get_modern_context(
-        request,
-        active_page="printers",
-        labs=labs,
-        lab="",
-        printers=printers,
-        missing_lab=False,
-        labs_json=json.dumps(labs),
-        scan_wait=request.app.state.settings.default_scan_wait_seconds,
-        ip_root=".".join(request.app.state.local_ip.split(".")[:-1]),
-    )
-    return _templates(request).TemplateResponse(request, "modern/printers.html", context)
+    return workbench(request, "printers")
 
 
 @router.get("/printers/{lab}", response_class=HTMLResponse)
 def printers_by_lab(request: Request, lab: str):
-    client = _client(request)
-    labs = client.list_labs()
-    lab_exists = lab in labs
-    context = get_modern_context(
-        request,
-        active_page="printers",
-        labs=labs,
-        lab=lab,
-        lab_display_name=lab.replace("-", " ").title(),
-        printers=client.list_printers(lab) if lab_exists else [],
-        missing_lab=not lab_exists,
-        labs_json=json.dumps(labs),
-        scan_wait=request.app.state.settings.default_scan_wait_seconds,
-        ip_root=".".join(request.app.state.local_ip.split(".")[:-1]),
-    )
-    return _templates(request).TemplateResponse(request, "modern/printers.html", context)
+    return workbench(request, "printers", lab)
 
 
 def _recovery_card_download(request: Request, lab: str, printer_euid: str | None = None):
+    from zebra_day.fleet_access import policy
+    from zebra_day.origins import recovery_card_origin
     from zebra_day.recovery_cards import recovery_cards_pdf
-    from zebra_day.web.auth import recovery_card_origin
 
+    policy(_client(request)).require(lab, "manage")
     records = _client(request).repository.recovery_card_records(lab, printer_euid)
     if not records:
-        raise HTTPException(404, "Printer is not registered in this lab" if printer_euid
-                            else "No registered printers in this lab")
+        raise HTTPException(
+            404,
+            "Printer is not registered in this lab"
+            if printer_euid
+            else "No registered printers in this lab",
+        )
     try:
         origin = recovery_card_origin()
     except ValueError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     def printer_url(printer):
-        path = request.app.url_path_for("printer_recovery_page", lab=quote(printer.lab, safe=""),
-                                        printer_euid=quote(printer.euid, safe=""))
+        path = request.app.url_path_for(
+            "printer_recovery_page",
+            lab=quote(printer.lab, safe=""),
+            printer_euid=quote(printer.euid, safe=""),
+        )
         return origin + str(path)
 
     pdf = recovery_cards_pdf(records, printer_url)
-    name = f"{lab}-{printer_euid}-recovery-card.pdf" if printer_euid else f"{lab}-recovery-cards.pdf"
+    name = (
+        f"{lab}-{printer_euid}-recovery-card.pdf" if printer_euid else f"{lab}-recovery-cards.pdf"
+    )
     filename = quote(name, safe="")
-    return Response(pdf, media_type="application/pdf", headers={
-        "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
-        "Cache-Control": "private, no-store",
-        "X-Content-Type-Options": "nosniff",
-    })
+    return Response(
+        pdf,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/printers/{lab}/recovery-cards.pdf", response_class=Response)
@@ -235,25 +198,29 @@ def printer_recovery_card(request: Request, lab: str, printer_euid: str):
 
 @router.get("/printers/{lab}/{printer_euid}", response_class=HTMLResponse)
 def printer_recovery_page(request: Request, lab: str, printer_euid: str):
+    from zebra_day.fleet_access import policy
+
+    policy(_client(request)).require(lab, "manage")
     printer = _client(request).get_printer(printer_euid, lab=lab)
-    if printer is None:
+    if printer is None or printer.lab != lab:
         raise HTTPException(404, "Printer is not registered in this lab")
-    context = get_modern_context(request, active_page="printers", printer=printer,
-                                 manifest=printer.device_manifest or {})
+    from zebra_day.monitoring import latest
+
+    last = latest(_client(request), printer)
+    manifest = {
+        **(printer.device_manifest or {}),
+        "hardware": last["identity"],
+        "loaded_media": {**last["media"], "observed_at": last.get("observed_at")},
+    }
+    context = get_modern_context(
+        request, active_page="printers", printer=printer, manifest=manifest
+    )
     return _templates(request).TemplateResponse(request, "modern/printer_recovery.html", context)
 
 
 @router.get("/templates", response_class=HTMLResponse)
 def templates_page(request: Request):
-    client = _client(request)
-    template_names = client.list_templates()
-    context = get_modern_context(
-        request,
-        active_page="templates",
-        template_names=template_names,
-        label_profiles=client.list_label_profiles(),
-    )
-    return _templates(request).TemplateResponse(request, "modern/templates.html", context)
+    return workbench(request, "templates")
 
 
 @router.get("/print", response_class=HTMLResponse)
@@ -263,19 +230,7 @@ def print_page(
     printer_euid: str | None = None,
     label_zpl_style: str | None = None,
 ):
-    client = _client(request)
-    labs = client.list_labs()
-    context = get_modern_context(
-        request,
-        active_page="print",
-        labs=labs,
-        labs_dict=json.dumps(_labs_dict(client, labs)),
-        selected_lab=lab or "",
-        selected_printer_euid=printer_euid or "",
-        selected_template=label_zpl_style or "",
-        template_names=client.list_templates(),
-    )
-    return _templates(request).TemplateResponse(request, "modern/print_request.html", context)
+    return workbench(request, "print", lab or "")
 
 
 @router.get("/config", response_class=HTMLResponse)
@@ -347,7 +302,9 @@ async def config_scan_stream(
 
     def stream():
         yield _sse({"kind": "init", "scan_id": scan_id, "total": 254})
-        thread = Thread(target=actor_context.run, args=(worker,), name=f"zebra-day-scan-{scan_id}", daemon=True)
+        thread = Thread(
+            target=actor_context.run, args=(worker,), name=f"zebra-day-scan-{scan_id}", daemon=True
+        )
         thread.start()
         while True:
             try:

@@ -31,8 +31,7 @@ def send_zpl_code(
         sock.sendall(zpl_code.encode())
 
 
-def build_zpl(template_content: str, *, template_name: str | None = None, **fields: str) -> str:
-    """Fill a ZPL template using zebra_day's supported fields."""
+def template_fields(template_name, fields):
     payload = {
         "uid_barcode": "",
         "alt_a": "",
@@ -45,6 +44,12 @@ def build_zpl(template_content: str, *, template_name: str | None = None, **fiel
         "rec_date": datetime.now().date().isoformat(),
     }
     payload.update({key: str(value or "") for key, value in fields.items()})
+    return payload
+
+
+def build_zpl(template_content: str, *, template_name: str | None = None, **fields: str) -> str:
+    """Fill a ZPL template using zebra_day's supported fields."""
+    payload = template_fields(template_name, fields)
     try:
         return template_content.format(**payload)
     except KeyError as exc:
@@ -96,11 +101,25 @@ def discover_printers(
             f"ip_stub must not end with a trailing dot: '{ip_stub}'. Use '{ip_stub.rstrip('.')}' instead."
         )
 
+    from ipaddress import IPv4Network
+
+    network = IPv4Network(f"{ip_stub}.0/24")
+    return probe_targets(
+        [str(ip) for ip in network.hosts()],
+        scan_wait=scan_wait,
+        scan_http_port=scan_http_port,
+        progress_callback=progress_callback,
+    )
+
+
+def probe_targets(
+    addresses, *, scan_wait, scan_http_port=None, progress_callback=None
+) -> list[dict[str, Any]]:
+    """One protocol path for explicit site targets and isolated virtual devices."""
     results: list[dict[str, Any]] = []
-    total = 254
-    for offset in range(1, 255):
+    total = len(addresses)
+    for offset, ip_address in enumerate(addresses, 1):
         started_at = monotonic()
-        ip_address = f"{ip_stub}.{offset}"
         if progress_callback is not None:
             progress_callback(
                 {"kind": "checking", "checked": offset - 1, "total": total, "ip": ip_address}
@@ -136,6 +155,7 @@ def discover_printers(
                 "serial": serial,
                 "notes": source,
                 "state": "Unknown",
+                "identity": host_id,
             }
             results.append(payload)
             if progress_callback is not None:
@@ -165,6 +185,6 @@ def discover_printers(
             sleep(remaining_wait)
 
     if progress_callback is not None:
-        progress_callback({"kind": "done", "checked": total, "total": total})
-    _log.info("Discovery scan complete for %s.*: %d printers found", ip_stub, len(results))
+        progress_callback({"kind": "probed", "checked": total, "total": total})
+    _log.info("Discovery checked %d addresses, %d replies", total, len(results))
     return results

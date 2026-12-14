@@ -50,16 +50,14 @@
 <div class="grid grid-2">
     <div class="card">
         <div class="card-header">
-            <h3 class="card-title">Runtime</h3>
+            <h3 class="card-title">Release and deployment</h3>
         </div>
         <div class="table-container" style="box-shadow:none;">
             <table class="table">
                 <tbody>
-                    <tr><th>Deployment</th><td>{{ deployment_code }}</td></tr>
-                    <tr><th>Storage</th><td>{{ storage_mode | upper }}</td></tr>
-                    <tr><th>TapDB Namespace</th><td>{{ tapdb_namespace }}</td></tr>
-                    <tr><th>Auth Enabled</th><td>{{ "yes" if auth_summary.enabled else "no" }}</td></tr>
-                    <tr><th>Internal API Key</th><td>{{ "configured" if auth_summary.has_internal_api_key else "absent" }}</td></tr>
+                    {% for label, value in deployment_details %}
+                    <tr><th scope="row">{{ label }}</th><td style="overflow-wrap:anywhere">{{ value }}</td></tr>
+                    {% endfor %}
                 </tbody>
             </table>
         </div>

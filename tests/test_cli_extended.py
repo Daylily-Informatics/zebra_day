@@ -26,7 +26,8 @@ def _set_xdg(monkeypatch, tmp_path, deployment: str = "local") -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setenv("ZEBRA_DAY_DEPLOYMENT_CODE", deployment)
     monkeypatch.setenv("CONDA_DEFAULT_ENV", f"ZEBRA_DAY-{deployment}")
-    monkeypatch.delenv("ZEBRA_DAY_CONFIG_PATH", raising=False)
+    config = tmp_path / "config" / "zebra_day" / f"zebra-day-config-{deployment}.yaml"
+    monkeypatch.setenv("ZEBRA_DAY_CONFIG_PATH", str(config))
     monkeypatch.delenv("ZEBRA_DAY_PROJECT_ROOT", raising=False)
     monkeypatch.delenv("ZDAY_PROJECT_ROOT", raising=False)
     monkeypatch.delenv("VIRTUAL_ENV", raising=False)
@@ -130,6 +131,7 @@ def test_cognito_commands_cover_status_bind_import_validate_and_passthrough(
     monkeypatch, tmp_path, capsys
 ):
     _set_xdg(monkeypatch, tmp_path, deployment="qa")
+    monkeypatch.setenv("ZEBRA_DAY_PUBLIC_BASE_URL", "https://localhost:8443")
     settings = _settings(tmp_path, deployment_code="qa", auth_mode="cognito", port=8443)
     contract = {
         "region": "us-west-2",
@@ -138,7 +140,7 @@ def test_cognito_commands_cover_status_bind_import_validate_and_passthrough(
         "cognito_domain": "example.com",
         "client_name": "zebra-day",
         "callback_url": "https://localhost:8443/auth/callback",
-        "logout_url": "https://localhost:8443/",
+        "logout_url": "https://localhost:8443/login",
     }
     monkeypatch.setattr(
         cognito_module,
@@ -158,7 +160,7 @@ def test_cognito_commands_cover_status_bind_import_validate_and_passthrough(
     assert json.loads(capsys.readouterr().out.strip()) == {
         "client_name": "zebra-day",
         "callback_url": "https://localhost:8443/auth/callback",
-        "logout_url": "https://localhost:8443/",
+        "logout_url": "https://localhost:8443/login",
     }
 
     monkeypatch.setattr(cognito_module, "get_context", lambda: SimpleNamespace(json_mode=False))
@@ -182,37 +184,23 @@ def test_cognito_commands_cover_status_bind_import_validate_and_passthrough(
     assert invalid_payload["ok"] is False
     assert len(invalid_payload["issues"]) == 2
 
-    class _Completed:
-        def __init__(self, *, stdout: str, stderr: str = "", returncode: int = 0) -> None:
-            self.stdout = stdout
-            self.stderr = stderr
-            self.returncode = returncode
-
-    with pytest.raises(Exit):
+    with pytest.raises(typer.BadParameter, match="Missing daycog arguments"):
         cognito_module.daycog_passthrough(SimpleNamespace(args=[]))
-    missing_capture = capsys.readouterr()
-    missing_out = missing_capture.out + missing_capture.err
-    assert "Missing daycog arguments" in missing_out
 
-    monkeypatch.setattr(
-        cognito_module,
-        "_run_daycog",
-        lambda args: _Completed(stdout=f"ran {' '.join(args)}\n"),
-    )
+    config = str(tmp_path / "daycog.yaml")
+    monkeypatch.setenv("ZEBRA_DAY_DAYCOG_CONFIG_PATH", config)
+    calls = []
+
+    def child(argv):
+        calls.append(argv)
+        return SimpleNamespace(returncode=7 if argv[-1] == "broken" else 0)
+
+    monkeypatch.setattr(cognito_module, "subprocess", SimpleNamespace(run=child))
     cognito_module.daycog_passthrough(SimpleNamespace(args=["config", "status"]))
-    passthrough_out = capsys.readouterr().out
-    assert "ran config status" in passthrough_out
-
-    monkeypatch.setattr(
-        cognito_module,
-        "_run_daycog",
-        lambda args: _Completed(stdout="", stderr="boom", returncode=7),
-    )
-    with pytest.raises(Exit):
+    assert calls == [["daycog", "--config", config, "config", "status"]]
+    with pytest.raises(Exit) as failure:
         cognito_module.daycog_passthrough(SimpleNamespace(args=["broken"]))
-    failure_capture = capsys.readouterr()
-    failure_out = failure_capture.out + failure_capture.err
-    assert "boom" in failure_out
+    assert failure.value.exit_code == 7
 
 
 def test_printer_commands_cover_empty_list_live_scan_and_sync(monkeypatch, tmp_path, capsys):
@@ -258,26 +246,39 @@ def test_printer_commands_cover_empty_list_live_scan_and_sync(monkeypatch, tmp_p
             return discovered[0]
 
     monkeypatch.setattr(printer_module.ZebraDayClient, "from_context", lambda: _FakeClient())
+    access = SimpleNamespace(require=lambda lab, right: None)
+    monkeypatch.setattr(printer_module, "policy", lambda client: access)
+    monkeypatch.setattr(printer_module, "store", lambda client: nullcontext())
     monkeypatch.setattr(
-        printer_module,
-        "get_cached_status",
-        lambda ip, timeout=2.0: {"online": True, "paused": False, "paper_out": True},
+        printer_module.monitoring, "refresh", lambda client, printer, timeout: {"state": "updated"}
+    )
+    monkeypatch.setattr(
+        printer_module.monitoring,
+        "fleet_row",
+        lambda db, printer, access, lab: {
+            "state": "Blocked",
+            "address": printer.ip_address,
+            "faults": ["paper out"],
+            "last_attempt": None,
+            "observed_at": None,
+            "next": None,
+        },
     )
     monkeypatch.setattr(printer_module, "get_context", lambda: SimpleNamespace(json_mode=False))
 
-    printer_module.list_printers(lab="missing", live=False, timeout=2.0)
+    printer_module.list_printers(lab="missing", live=False, timeout=2.0, serial=None, model=None)
     empty_capture = capsys.readouterr()
     empty_out = empty_capture.out + empty_capture.err
     assert "No printers found" in empty_out
 
-    printer_module.list_printers(lab="default", live=True, timeout=2.0)
+    printer_module.list_printers(lab="default", live=True, timeout=2.0, serial=None, model=None)
     listed_out = capsys.readouterr().out
     assert "default/default-printer-0001  192.168.1.50" in listed_out
-    assert "live_online=True" in listed_out
-    assert "paper_out=True" in listed_out
+    assert "refresh=updated" in listed_out
+    assert "faults=paper out" in listed_out
 
     monkeypatch.setattr(printer_module, "get_context", lambda: SimpleNamespace(json_mode=True))
-    printer_module.scan(lab="ops", ip_stub="192.168.1", scan_http_port=18080)
+    printer_module.scan(lab="ops", ip_stub="192.168.1", scan_http_port=18080, group=None)
     scanned_payload = json.loads(capsys.readouterr().out.strip())
     assert scanned_payload[0]["printer_euid"]
     assert "printer_id" not in scanned_payload[0]
@@ -446,12 +447,11 @@ def test_root_status_and_bootstrap_cover_success_and_error(monkeypatch, tmp_path
             ]
 
     monkeypatch.setattr(config_extra_module, "ZebraDayClient", _Client)
-    monkeypatch.setattr(
-        config_extra_module,
-        "build_default_config_template",
-        lambda deployment: f"deployment: {deployment}\n".encode(),
+    status_settings.fleet = SimpleNamespace(
+        labs={lab: SimpleNamespace(library="existing") for lab in ("default", "ops")}
     )
-
+    monkeypatch.setattr("zebra_day.label_library.library", lambda client, code: [])
+    bootstrap_settings.config_path.write_text("deployment: local\n")
     monkeypatch.setattr(
         config_extra_module,
         "ZebraDaySettings",
@@ -487,8 +487,8 @@ def test_root_status_and_bootstrap_cover_success_and_error(monkeypatch, tmp_path
     monkeypatch.setattr(config_extra_module, "get_context", lambda: SimpleNamespace(json_mode=True))
     config_extra_module._bootstrap(ip_stub="192.168.50", lab="ops", skip_scan=False)
     bootstrap_payload = json.loads(capsys.readouterr().out.strip())
-    assert bootstrap_payload["config_created"] is True
-    assert bootstrap_payload["discovered_printers"][0]["serial"] == "SER009"
+    assert bootstrap_payload["config_created"] is False
+    assert bootstrap_payload["discovered_printers"] == ["ops-printer-0009"]
     assert bootstrap_settings.config_path.read_text(encoding="utf-8") == "deployment: local\n"
 
 

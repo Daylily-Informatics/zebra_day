@@ -143,13 +143,9 @@ def mount_tapdb_surfaces(app: FastAPI, settings: ZebraDaySettings) -> bool:
         raise FileNotFoundError(f"TapDB config file is required: {config_path}")
 
     bridge = build_tapdb_host_bridge(settings)
-    app.mount(
-        "/tapdb",
-        create_tapdb_gui_app(
-            config_path=config_path,
-            host_bridge=bridge,
-        ),
-    )
+    embedded = create_tapdb_gui_app(config_path=config_path, host_bridge=bridge)
+    app.state.tapdb_gui = embedded
+    app.mount("/tapdb", embedded)
     dag_mount = mount_tapdb_dag_surfaces(
         app,
         config_path=config_path,

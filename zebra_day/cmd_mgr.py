@@ -204,7 +204,7 @@ class ZebraPrinter:
         This method queries all status commands and combines results.
         Use get_cached_status() for cached access.
         """
-        status = {
+        status: dict[str, object] = {
             "ip": self.ip_address,
             "online": False,
             "host_id": None,
@@ -285,7 +285,10 @@ def get_cached_status(
     printer = ZebraPrinter(ip)
     status = printer.get_full_status(timeout=timeout)
 
-    # Cache result
-    _printer_status_cache[ip] = (status, now)
+    # A failed read is an attempt, never an observation for the next caller.
+    if status.get("online"):
+        _printer_status_cache[ip] = (status, now)
+    else:
+        _printer_status_cache.pop(ip, None)
 
     return status

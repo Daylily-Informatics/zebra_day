@@ -2,35 +2,31 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import boto3
 import typer
 from cli_core_yo import ccyo_out
 from cli_core_yo.runtime import get_context
 
-from zebra_day.cli._registry_v2 import REQUIRED_JSON, REQUIRED_MUTATING, register_group_commands
+from zebra_day.cli._commands import REQUIRED_JSON, REQUIRED_MUTATING, register_group_commands
+from zebra_day.cli.daycog_config import load_daycog_contract
 from zebra_day.settings import ZebraDaySettings
-from zebra_day.web.auth import load_daycog_contract
 
 if TYPE_CHECKING:
     from cli_core_yo.registry import CommandRegistry
     from cli_core_yo.spec import CliSpec
 
-users_app = typer.Typer(help="Manage zebra_day Cognito group membership")
-
 
 def _cognito_client():
     contract = load_daycog_contract()
     profile = contract.get("aws_profile", "").strip()
-    session_kwargs: dict[str, Any] = {"region_name": contract.get("region", "")}
-    if profile and profile != "default":
-        session_kwargs["profile_name"] = profile
-    session = boto3.Session(**session_kwargs)
+    if not profile or profile == "default":
+        raise ValueError("Set an explicit named AWS_PROFILE in the selected daycog file")
+    session = boto3.Session(profile_name=profile, region_name=contract["region"])
     return session.client("cognito-idp"), contract
 
 
-@users_app.command("status")
 def status() -> None:
     """Show the resolved Zebra auth mode and group-role mapping."""
     settings = ZebraDaySettings.from_context()
@@ -47,7 +43,6 @@ def status() -> None:
         ccyo_out.bullet(f"{group_name} -> {role_name}")
 
 
-@users_app.command("list-groups")
 def list_groups() -> None:
     """List available Cognito groups from the bound user pool."""
     client, contract = _cognito_client()
@@ -69,7 +64,6 @@ def _add_user_to_group(username: str, group_name: str) -> None:
     )
 
 
-@users_app.command("grant-admin")
 def grant_admin(username: str = typer.Argument(..., help="Cognito username or email")) -> None:
     """Grant zebra-day admin groups to one Cognito user."""
     for group_name in ("platform-admin", "zebra-day-admin"):
@@ -77,7 +71,6 @@ def grant_admin(username: str = typer.Argument(..., help="Cognito username or em
     ccyo_out.success(f"Granted admin groups to {username}")
 
 
-@users_app.command("grant-operator")
 def grant_operator(username: str = typer.Argument(..., help="Cognito username or email")) -> None:
     """Grant the zebra-day operator group to one Cognito user."""
     _add_user_to_group(username, "zebra-day-operator")

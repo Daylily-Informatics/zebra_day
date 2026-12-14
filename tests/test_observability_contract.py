@@ -2,19 +2,18 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlparse
 
 import jsonschema
 import yaml
 from fastapi.testclient import TestClient
 
+from tests.browser_auth import configure_cognito
 from tests.fakes import sample_repository
+from tests.runtime_config import configured_data, select_config, tapdb_target
 from zebra_day.client import ZebraDayClient
-from zebra_day.settings import ZebraDaySettings, build_default_config_template
+from zebra_day.settings import ZebraDaySettings
 from zebra_day.web.app import create_app
-from zebra_day.web.auth import SessionPrincipal, build_user_identity
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_ROOT = PROJECT_ROOT / "contracts" / "observability"
@@ -35,11 +34,13 @@ def _set_xdg(monkeypatch, tmp_path, deployment: str = "local") -> None:
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    monkeypatch.setenv("ZEBRA_DAY_DEPLOYMENT_CODE", deployment)
-    monkeypatch.setenv("ZEBRA_DAY_SESSION_SECRET", f"test-secret-{deployment}")
+    select_config(monkeypatch, tmp_path, deployment)
+    monkeypatch.setenv(
+        "ZEBRA_DAY_SESSION_SECRET", f"isolated-test-signing-key-for-zebra-day-{deployment}"
+    )
     config_path = tmp_path / "config" / "zebra_day" / f"zebra-day-config-{deployment}.yaml"
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    payload = yaml.safe_load(build_default_config_template(deployment))
+    payload = configured_data(tmp_path, deployment)
     payload["tapdb"]["physical_database"] = f"tapdb_{deployment}"
     config_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
 
@@ -47,68 +48,14 @@ def _set_xdg(monkeypatch, tmp_path, deployment: str = "local") -> None:
 def _seed_client(tmp_path, monkeypatch) -> ZebraDayClient:
     _set_xdg(monkeypatch, tmp_path)
     settings = ZebraDaySettings.from_context()
+    tapdb_target(settings, monkeypatch)
     return ZebraDayClient(settings=settings, repository=sample_repository())
-
-
-def _make_cognito_binding(claims: dict[str, object], profile_claims: dict[str, object]):
-    def resolve_principal(token_payload, request):
-        del request
-        del token_payload
-        merged_claims = dict(claims)
-        merged_claims.update(profile_claims)
-        identity = build_user_identity(
-            merged_claims,
-            SimpleNamespace(
-                cognito_group_role_map={
-                    "zebra-day-admin": "ADMIN",
-                    "zebra-day-operator": "OPERATOR",
-                }
-            ),
-        )
-        return SessionPrincipal(
-            user_sub=identity["sub"],
-            email=identity["email"],
-            name=identity["name"],
-            roles=identity["roles"],
-            cognito_groups=identity["cognito_groups"],
-            auth_mode=identity["auth_mode"],
-            authenticated_at="2026-04-02T00:00:00+00:00",
-            server_instance_id=None,
-            app_context={},
-        )
-
-    return SimpleNamespace(
-        config=SimpleNamespace(
-            cognito_domain="example.com",
-            user_pool_id="pool",
-            app_client_id="client",
-        ),
-        build_logout_url=lambda request: "https://example.com/logout",
-        resolve_principal=resolve_principal,
-    )
 
 
 def _make_cognito_app(
     tmp_path, monkeypatch, *, claims: dict[str, object], profile_claims: dict[str, object]
 ):
-    _set_xdg(monkeypatch, tmp_path)
-    monkeypatch.setenv("COGNITO_REGION", "us-west-2")
-    monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool")
-    monkeypatch.setenv("COGNITO_APP_CLIENT_ID", "client")
-    monkeypatch.setenv("COGNITO_DOMAIN", "example.com")
-    monkeypatch.setattr(
-        "zebra_day.web.app.setup_cognito_auth",
-        lambda app, settings: _make_cognito_binding(claims, profile_claims),
-    )
-    monkeypatch.setattr(
-        "daylily_auth_cognito.browser.session.exchange_authorization_code_async",
-        AsyncMock(
-            return_value={
-                "access_token": "access-token",
-                "id_token": "id-token",
-            }
-        ),
-    )
+    configure_cognito(monkeypatch, claims, profile_claims)
     monkeypatch.setattr("zebra_day.web.app.get_local_ip", lambda: "192.168.1.10")
     return create_app(auth="cognito", client=_seed_client(tmp_path, monkeypatch))
 
@@ -120,7 +67,7 @@ def _authenticate_session(test_client: TestClient) -> None:
         f"/auth/callback?code=valid-code&state={state}",
         follow_redirects=False,
     )
-    assert callback_response.status_code == 302
+    assert callback_response.status_code == 303
     assert callback_response.headers["location"] == "/"
 
 
@@ -197,6 +144,7 @@ def test_observability_contract_routes_match_expected_shapes_no_auth(monkeypatch
     advertised = {
         item["path"]: {"auth": item["auth"], "kind": item["kind"]}
         for item in obs_payload["endpoints"]
+        if item not in obs_payload["dag_v2"]["endpoints"]
     }
     assert advertised == {
         "/healthz": {"auth": "none", "kind": "liveness"},
@@ -240,6 +188,7 @@ def test_my_health_and_auth_health_require_and_report_authenticated_sessions(mon
     advertised = {
         item["path"]: {"auth": item["auth"], "kind": item["kind"]}
         for item in obs_payload["endpoints"]
+        if item not in obs_payload["dag_v2"]["endpoints"]
     }
     assert advertised["/my_health"] == {"auth": "authenticated_self", "kind": "self"}
 

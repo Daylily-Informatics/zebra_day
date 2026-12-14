@@ -2,52 +2,31 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
-from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any, cast
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import typer
 from cli_core_yo import ccyo_out
 from cli_core_yo.runtime import get_context
 
-from zebra_day.cli._registry_v2 import REQUIRED_JSON, REQUIRED_MUTATING, register_group_commands
+from zebra_day.cli._commands import FORWARD, REQUIRED_JSON, register_group_commands
+from zebra_day.cli.daycog_config import load_daycog_contract
+from zebra_day.origins import login_origin
 from zebra_day.settings import ZebraDaySettings
-from zebra_day.web.auth import load_daycog_contract
 
 if TYPE_CHECKING:
     from cli_core_yo.registry import CommandRegistry
     from cli_core_yo.spec import CliSpec
 
-cognito_app = typer.Typer(help="daycog-backed Cognito contract commands")
-_PASSTHROUGH_ARGS = typer.Argument(None, metavar="ARGS...")
-
-
-class _ArgsNamespace:
-    args: Sequence[str] | None
-
 
 def _runtime_callback_url(settings: ZebraDaySettings) -> str:
-    return f"https://localhost:{settings.port}{settings.callback_path}"
+    return f"{login_origin()}{settings.callback_path}"
 
 
-def _runtime_logout_url(settings: ZebraDaySettings) -> str:
-    return f"https://localhost:{settings.port}/"
-
-
-def _run_daycog(args: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["daycog", *args],
-        capture_output=True,
-        text=True,
-    )
-
-
-def _passthrough_args(args: Sequence[str] | _ArgsNamespace | None) -> list[str]:
-    if args is None:
-        return []
-    if isinstance(args, (list, tuple)):
-        return list(args)
-    return list(cast(_ArgsNamespace, args).args or [])
+def _runtime_logout_url() -> str:
+    return f"{login_origin()}/login"
 
 
 def _status_payload(settings: ZebraDaySettings) -> dict[str, Any]:
@@ -57,7 +36,7 @@ def _status_payload(settings: ZebraDaySettings) -> dict[str, Any]:
         "deployment_code": settings.deployment_code,
         "expected_client_name": "zebra-day",
         "expected_callback_url": _runtime_callback_url(settings),
-        "expected_logout_url": _runtime_logout_url(settings),
+        "expected_logout_url": _runtime_logout_url(),
         "region": contract.get("region", ""),
         "user_pool_id": contract.get("user_pool_id", ""),
         "app_client_id": contract.get("app_client_id", ""),
@@ -68,7 +47,6 @@ def _status_payload(settings: ZebraDaySettings) -> dict[str, Any]:
     }
 
 
-@cognito_app.command("status")
 def status() -> None:
     """Show the resolved zebra_day Cognito contract."""
     settings = ZebraDaySettings.from_context()
@@ -87,14 +65,13 @@ def status() -> None:
     ccyo_out.detail(f"Configured logout URL: {payload['logout_url']}")
 
 
-@cognito_app.command("bind")
 def bind() -> None:
     """Print the runtime callback and logout URLs zebra_day expects."""
     settings = ZebraDaySettings.from_context()
     payload = {
         "client_name": "zebra-day",
         "callback_url": _runtime_callback_url(settings),
-        "logout_url": _runtime_logout_url(settings),
+        "logout_url": _runtime_logout_url(),
     }
     if get_context().json_mode:
         ccyo_out.emit_json(payload)
@@ -106,7 +83,6 @@ def bind() -> None:
     ccyo_out.detail("Use daycog to create or update the matching app client.")
 
 
-@cognito_app.command("import")
 def import_context() -> None:
     """Load the active Cognito runtime contract from daycog."""
     payload = _status_payload(ZebraDaySettings.from_context())
@@ -118,7 +94,6 @@ def import_context() -> None:
     ccyo_out.detail(f"Client name: {payload['app_client_name']}")
 
 
-@cognito_app.command("validate")
 def validate() -> None:
     """Validate the bound Cognito contract against zebra_day expectations."""
     settings = ZebraDaySettings.from_context()
@@ -144,22 +119,26 @@ def validate() -> None:
     ccyo_out.success("Cognito contract validation passed")
 
 
-@cognito_app.command("daycog")
 def daycog_passthrough(
-    args: list[str] = _PASSTHROUGH_ARGS,
+    ctx: typer.Context,
 ) -> None:
     """Pass through to `daycog ...`."""
-    resolved_args = _passthrough_args(args)
-    if not resolved_args:
-        ccyo_out.error("Missing daycog arguments")
-        raise typer.Exit(1)
-    result = _run_daycog(resolved_args)
-    if result.stdout:
-        ccyo_out.print_text(result.stdout.rstrip())
-    if result.returncode != 0:
-        if result.stderr:
-            ccyo_out.error(result.stderr.strip())
-        raise typer.Exit(result.returncode)
+    args = ctx.args
+    if not args:
+        raise typer.BadParameter("Missing daycog arguments")
+    # Inherit the original terminal or pipe. Do not buffer, reformat or suppress warnings.
+    if args[0] == "--config" or args[0].startswith("--config="):
+        forwarded = args
+    else:
+        config = Path(os.environ.get("ZEBRA_DAY_DAYCOG_CONFIG_PATH", ""))
+        if not config.is_absolute():
+            raise typer.BadParameter(
+                "Supply --config to daycog or set ZEBRA_DAY_DAYCOG_CONFIG_PATH"
+            )
+        forwarded = ["--config", str(config), *args]
+    status = subprocess.run(["daycog", *forwarded]).returncode
+    if status:
+        raise typer.Exit(status)
 
 
 def register(registry: CommandRegistry, spec: CliSpec) -> None:
@@ -173,6 +152,6 @@ def register(registry: CommandRegistry, spec: CliSpec) -> None:
             ("bind", bind, REQUIRED_JSON),
             ("import", import_context, REQUIRED_JSON),
             ("validate", validate, REQUIRED_JSON),
-            ("daycog", daycog_passthrough, REQUIRED_MUTATING),
+            ("daycog", daycog_passthrough, FORWARD),
         ],
     )

@@ -3,33 +3,28 @@
 from __future__ import annotations
 
 import json
-import socket
+from typing import TYPE_CHECKING, Annotated, Any, cast
 from uuid import UUID
-from typing import TYPE_CHECKING, Any, cast
 
 import typer
 from cli_core_yo import ccyo_out
 from cli_core_yo.runtime import get_context
 
-from zebra_day.cli._registry_v2 import (
+from zebra_day import monitoring
+from zebra_day.cli._commands import (
+    COLLECT,
     REQUIRED_JSON,
     REQUIRED_MUTATING_JSON,
     register_group_commands,
 )
 from zebra_day.client import ZebraDayClient, cli_attribution_scope
-from zebra_day.cmd_mgr import get_cached_status
+from zebra_day.cmd_mgr import ZebraPrinter
+from zebra_day.fleet_access import policy
+from zebra_day.fleet_store import store
 
 if TYPE_CHECKING:
     from cli_core_yo.registry import CommandRegistry
     from cli_core_yo.spec import CliSpec
-
-printer_app = typer.Typer(help="TapDB-backed printer fleet commands")
-
-
-def _local_ip_stub() -> str:
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-        probe.connect(("8.8.8.8", 80))
-        return ".".join(probe.getsockname()[0].split(".")[:-1])
 
 
 def _public_printer_payload(printer) -> dict[str, Any]:
@@ -39,28 +34,49 @@ def _public_printer_payload(printer) -> dict[str, Any]:
     return payload
 
 
-@printer_app.command("list")
 def list_printers(
     lab: str | None = typer.Option(None, "--lab", help="Filter printers by lab"),
     serial: str | None = typer.Option(None, "--serial", help="Exact chassis serial"),
     model: str | None = typer.Option(None, "--model", help="Part of the model name"),
     live: bool = typer.Option(False, "--live", help="Fetch current live printer state"),
-    timeout: float = typer.Option(2.0, "--timeout", help="Live status timeout"),
+    timeout: float = typer.Option(
+        ZebraPrinter.DEFAULT_TIMEOUT, "--timeout", help="Live status timeout in seconds"
+    ),
 ) -> None:
     """List tracked printers, optionally with live status."""
+    if live and timeout <= 0:
+        raise typer.BadParameter("Live status timeout must be positive")
     client = ZebraDayClient.from_context()
     rows: list[dict[str, Any]] = []
-    for printer in client.list_printers(lab):
-        if serial and printer.serial.casefold() != serial.strip().casefold():
-            continue
-        if model and model.strip().casefold() not in printer.model.casefold():
-            continue
-        payload = _public_printer_payload(printer)
-        if live and payload["ip_address"]:
-            status = get_cached_status(payload["ip_address"], timeout=timeout)
-            payload["live_status"] = status
-            payload["online"] = bool(status.get("online"))
-        rows.append(payload)
+    with cli_attribution_scope():
+        access = policy(client)
+        printers = [
+            p
+            for p in client.list_printers(lab)
+            if (not serial or p.serial.casefold() == serial.strip().casefold())
+            and (not model or model.strip().casefold() in p.model.casefold())
+        ]
+        updates = {}
+        if live:
+            for printer in printers:
+                updates[printer.euid] = (
+                    monitoring.refresh(client, printer, timeout=timeout)
+                    if monitoring.can_refresh(printer)
+                    else {"state": "ineligible"}
+                )
+        if printers:
+            with store(client) as db:
+                for printer in printers:
+                    reading = monitoring.fleet_row(db, printer, access, lab or printer.lab)
+                    payload = _public_printer_payload(printer)
+                    if "address" not in reading:
+                        for key in ("ip_address", "device_manifest", "record_revision", "notes"):
+                            payload.pop(key, None)
+                    payload["state"] = reading["state"]
+                    payload["observation"] = reading
+                    if live:
+                        payload["update"] = updates[printer.euid]
+                    rows.append(payload)
 
     if get_context().json_mode:
         ccyo_out.emit_json(rows)
@@ -71,7 +87,7 @@ def list_printers(
         return
 
     for row in rows:
-        header = f"{row['lab']}/{row['printer_euid']}  {row['ip_address']}"
+        header = f"{row['lab']}/{row['printer_euid']}  {row.get('ip_address', '')}".rstrip()
         ccyo_out.bullet(header)
         ccyo_out.detail(
             f"name={row['printer_name'] or '-'} model={row['model'] or '-'} serial={row['serial'] or '-'}"
@@ -81,18 +97,22 @@ def list_printers(
             f"profiles={','.join(row['label_profiles']) or '-'} "
             f"status={row['status'] or '-'} state={row['state'] or '-'}"
         )
+        observation = row["observation"]
+        ccyo_out.detail(
+            f"last_good={observation['observed_at'] or '-'} "
+            f"last_attempt={observation['last_attempt'] or '-'} "
+            f"faults={', '.join(observation['faults']) or '-'} "
+            f"next={observation['next'] or '-'}"
+        )
         if live:
-            live_status = row.get("live_status") or {}
-            flags = []
-            for name in ("paused", "paper_out", "head_up", "ribbon_out", "buffer_full"):
-                value = live_status.get(name)
-                flags.append(f"{name}={value if value is not None else 'unknown'}")
-            ccyo_out.detail(f"live_online={bool(live_status.get('online'))} " + " ".join(flags))
+            ccyo_out.detail(f"refresh={row['update']['state']}")
 
 
-@printer_app.command("scan")
 def scan(
-    lab: str = typer.Option("default", "--lab", help="Lab to assign discovered printers to"),
+    lab: str = typer.Option(..., "--lab", help="Lab to assign discovered printers to"),
+    group: Annotated[
+        list[str] | None, typer.Option("--group", help="Named network. Repeat to combine groups.")
+    ] = None,
     ip_stub: str | None = typer.Option(
         None,
         "--ip-stub",
@@ -106,13 +126,23 @@ def scan(
 ) -> None:
     """Discover reachable Zebra printers on the local network."""
     client = ZebraDayClient.from_context()
-    resolved_ip_stub = ip_stub or _local_ip_stub()
+    from zebra_day.discovery import scan_lab
+
     with cli_attribution_scope():
-        found = client.discover_printers(
-            ip_stub=resolved_ip_stub,
-            lab=lab,
-            scan_http_port=scan_http_port,
-        )
+        access = policy(client)
+        scope = access.require(lab, "manage")
+        if ip_stub and group:
+            raise typer.BadParameter("Choose --group or --ip-stub, not both")
+        if ip_stub:
+            found = client.discover_printers(
+                ip_stub=ip_stub, lab=lab, scan_http_port=scan_http_port
+            )
+        else:
+            if scan_http_port and scan_http_port != scope.http_port:
+                raise ValueError("Use the configured site HTTP port")
+            result = scan_lab(client, lab, group or None)
+            _show(result)
+            return
     payload = [_public_printer_payload(printer) for printer in found]
     if get_context().json_mode:
         ccyo_out.emit_json(payload)
@@ -124,7 +154,6 @@ def scan(
         )
 
 
-@printer_app.command("sync")
 def sync(
     lab: str = typer.Option(..., "--lab", help="Lab containing the printer"),
     printer_euid: str = typer.Argument(..., help="Printer EUID to sync"),
@@ -149,54 +178,105 @@ def _show(value) -> None:
         ccyo_out.detail(json.dumps(value, indent=2, ensure_ascii=False))
 
 
-@printer_app.command("media")
 def media(printer_euid: str, lab: str = typer.Option(..., "--lab")) -> None:
     """Read the printer and retain its timestamped loaded-media report."""
     with cli_attribution_scope():
-        _show(ZebraDayClient.from_context().observe_printer(lab, printer_euid))
+        client = ZebraDayClient.from_context()
+        device = client._registered_device(lab, printer_euid)
+        update = monitoring.refresh(client, device)
+        _show({**monitoring.latest(client, device), "update": update})
 
 
-@printer_app.command("capture")
 def capture(printer_euid: str, lab: str = typer.Option(..., "--lab")) -> None:
     """Save the working settings for the registered serial."""
     with cli_attribution_scope():
         _show(ZebraDayClient.from_context().observe_printer(lab, printer_euid, capture=True))
 
 
-@printer_app.command("configurations")
 def configurations(printer_euid: str, lab: str = typer.Option(..., "--lab")) -> None:
     """List saved configurations linked to this printer."""
-    _show(ZebraDayClient.from_context().repository.configurations(lab, printer_euid))
+    with cli_attribution_scope():
+        client = ZebraDayClient.from_context()
+        policy(client).require(lab, "manage")
+        _show(client.repository.configurations(lab, printer_euid))
 
 
-@printer_app.command("compare")
-def compare(printer_euid: str, configuration_euid: str, lab: str = typer.Option(..., "--lab")) -> None:
+def compare(
+    printer_euid: str, configuration_euid: str, lab: str = typer.Option(..., "--lab")
+) -> None:
     """Compare a saved configuration with reported settings."""
     with cli_attribution_scope():
-        _show(ZebraDayClient.from_context().compare_configuration(lab, printer_euid, configuration_euid))
+        _show(
+            ZebraDayClient.from_context().compare_configuration(
+                lab, printer_euid, configuration_euid
+            )
+        )
 
 
 def _control(lab, printer_euid, action, request_id, configuration=None) -> None:
     with cli_attribution_scope():
         receipt = ZebraDayClient.from_context().operate_printer(
-            lab, printer_euid, action, request_id, configuration)
+            lab, printer_euid, action, request_id, configuration
+        )
     _show(receipt)
     if receipt["status"] != "sent":
         raise typer.Exit(code=1)
 
 
-@printer_app.command("restore")
-def restore(printer_euid: str, configuration_euid: str, lab: str = typer.Option(..., "--lab"),
-            request_id: UUID = typer.Option(..., "--request-id")) -> None:
+def restore(
+    printer_euid: str,
+    configuration_euid: str,
+    lab: Annotated[str, typer.Option("--lab")],
+    request_id: Annotated[UUID, typer.Option("--request-id")],
+) -> None:
     """Send the saved device settings to this chassis. Reuse the request UUID for a retry."""
     _control(lab, printer_euid, "restore", request_id, configuration_euid)
 
 
-@printer_app.command("calibrate")
-def calibrate(printer_euid: str, lab: str = typer.Option(..., "--lab"),
-              request_id: UUID = typer.Option(..., "--request-id")) -> None:
+def calibrate(
+    printer_euid: str,
+    lab: Annotated[str, typer.Option("--lab")],
+    request_id: Annotated[UUID, typer.Option("--request-id")],
+) -> None:
     """Run printer calibration. The printer may feed blank labels."""
     _control(lab, printer_euid, "calibrate", request_id)
+
+
+def transfer(
+    printer_euid: str,
+    lab: str = typer.Option(..., "--lab"),
+    destination: str = typer.Option(..., "--destination"),
+    revision: int = typer.Option(..., "--expected-revision"),
+) -> None:
+    """Move a printer to a new home. Ends printer sharing and clears lab-specific defaults."""
+    from zebra_day.fleet_store import transfer_home
+
+    with cli_attribution_scope():
+        _show(
+            transfer_home(ZebraDayClient.from_context(), lab, printer_euid, destination, revision)
+        )
+
+
+def collect(wake_seconds: int | None = typer.Option(None, "--wake-seconds", min=1)) -> None:
+    """Collect once, or run the foreground collector at the supplied cadence."""
+    from time import sleep
+
+    from zebra_day.monitoring import collect as run
+
+    context = get_context()
+    if context.json_mode and wake_seconds is not None:
+        raise typer.BadParameter("Use --jsonl for recurring collection or omit --wake-seconds")
+    client = ZebraDayClient.from_context()
+    while True:
+        with cli_attribution_scope():
+            result = run(client)
+        if context.jsonl_mode:
+            ccyo_out.emit_jsonl(result)
+        else:
+            _show(result)
+        if wake_seconds is None:
+            break
+        sleep(wake_seconds)
 
 
 def register(registry: CommandRegistry, spec: CliSpec) -> None:
@@ -206,7 +286,9 @@ def register(registry: CommandRegistry, spec: CliSpec) -> None:
         "printer",
         "Printer fleet operations",
         [
-            ("list", list_printers, REQUIRED_JSON),
+            ("transfer", transfer, REQUIRED_MUTATING_JSON),
+            ("collect", collect, COLLECT),
+            ("list", list_printers, REQUIRED_MUTATING_JSON),
             ("scan", scan, REQUIRED_MUTATING_JSON),
             ("sync", sync, REQUIRED_MUTATING_JSON),
             ("media", media, REQUIRED_MUTATING_JSON),

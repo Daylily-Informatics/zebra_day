@@ -1,0 +1,117 @@
+# Upgrade to Zebra Day 11
+
+Existing services can keep their deployment while administrators prepare the new settings. Installing the Python client changes the calling environment only. A deployment owner selects the service release, grants, registry and network access separately.
+
+## Python dependencies
+
+Zebra Day 11 requires Python 3.12 or later. Install the release as a unit. Admin and `zday info` show the installed versions alongside the declared pins.
+
+| Package requirement | Role in Zebra Day |
+| --- | --- |
+| `cli-core-yo==3.0.3` | Command registration, configuration selection and child argument forwarding |
+| `meridian-euid==2.0.2` | Identifier library shared with TapDB. The Meridian 2 wire specification remains 2.0.0. |
+| `daylily-auth-cognito[web,cli]==4.0.0` | Browser sign-in, daycog configuration and CLI administration. The CLI extra requires CLI Core 3.0.3. |
+| `daylily-tapdb==15.0.2` | Fleet records, issuance profiles, lineage and receipts |
+
+Upgrading the Meridian package leaves saved identifiers and printer P2 values unchanged. TapDB continues to own issuance. The [Cognito 4 migration guide](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.0.0/MIGRATING_TO_4_0_0.md) requires a fresh sign-in when leaving the 2.x browser session format.
+
+## Configure browser sign-in
+
+Set `ZEBRA_DAY_PUBLIC_BASE_URL` to the registered HTTPS origin with no path or query. Set `ZEBRA_DAY_SESSION_SECRET` to a dedicated secret with at least 32 random bytes. Keep it stable across workers of that deployment. Use separate keys for separate deployments. Restart in-flight sign-ins and sign in again after this upgrade.
+
+| Authentication mode | Configuration and state |
+| --- | --- |
+| Hosted `external_broker` | Target `lsmc-login` and `login-gui` at **4.5.18**. Both services ship from one release and run separately from Zebra. Configure the service ID, login URL, callback URL, handoff exchange URL, service credential and logout URL. The registered callback must equal the public origin followed by `/auth/lsmc/callback`. Login consumes the one-use handoff. Zebra checks the state, destination, user and roles before issuing its cookie. |
+| Direct `cognito` | Supply region, pool, client ID and the bare Cognito host. Register the origin with `/auth/callback` for sign-in and `/login` for sign-out. All workers must share the same local, writable Zebra state directory on one host. SQLite holds the five-minute PKCE verifier, nonce and return path there. A callback consumes the transaction once. Hosted broker sign-in does not open this file. |
+
+The browser receives a secure, HTTP-only, host-scoped cookie with a signed identity, expiry, email, display name, groups and roles. Signed values are readable. Provider tokens and service credentials stay out of the cookie. Zebra applies the current lab grants on each request. A session lasts at most 12 hours. Direct sessions also expire with the earlier verified token. Logout clears the browser cookie. A copied cookie can remain valid until expiry or signing-key rotation. Rotate the key to invalidate every session for the deployment.
+
+**Admin** and `zday info` display the Login integration targets. They do not query either remote service for its running version.
+
+## Select one deployment
+
+1. Choose the deployment code and the absolute path of its service YAML. For a source checkout, source the activation script with the deployment name. It sets `ZEBRA_DAY_DEPLOYMENT_CODE`. A server sets it explicitly. An active Conda environment alone cannot select a deployment. Clear inconsistent `DEPLOYMENT_CODE` and `LSMC_DEPLOYMENT_CODE` values.
+2. Set `ZEBRA_DAY_CONFIG_PATH`. The CLI also accepts a root `--config` argument for a single invocation. Its selected file follows the command into a GUI process. The YAML field `service.deployment_code` must match the selected code.
+3. For a new installation, use `zday config init` once. Supply absolute paths for `tapdb.config_path`, `tapdb.domain_registry_path` and `tapdb.prefix_ownership_registry_path`. The template leaves these fields blank. Use the namespace, schema, tenant policy and database provisioned by the deployment owner. Existing services should edit their own configuration in place.
+4. Follow [Fleet setup](fleet_setup.md) to register the lab, assign the existing identities, install the registry definitions and provide site monitoring settings. Keep the existing printer EUIDs, records and history. A simulated fleet requires a separate worker and database.
+
+```bash
+source "$ZEBRA_SOURCE/activate" "$DEPLOYMENT_CODE"
+export ZEBRA_DAY_CONFIG_PATH="$SERVICE_YAML"
+zday config path
+zday info
+```
+
+`ZEBRA_SOURCE` and `SERVICE_YAML` are absolute paths supplied by the deployment owner. The GUI administrator and CLI operator can compare the installed package, build tag and commit, configured port, TapDB namespace, schema, authentication mode and installed dependency versions. The build tag is supplied at build or deployment time. Package pins describe the application’s declared requirements.
+
+## TapDB 15 ownership and upgrade
+
+A package upgrade leaves the database, assignment registry and printer identifiers alone. Existing installations use the [TapDB 15 operator procedure](https://github.com/Daylily-Informatics/daylily-tapdb/blob/15.0.2/docs/upgrading-to-15.md) under their own migration approvals. Keep the original tenant policy, historical identifiers and issuance profile. An issuance transition needs its own TapDB review and receipt. Pass the exact printer EUID as issued, including when a device reports it in P2. Neither a site prefix nor a printer address grants access.
+
+For an existing target, point the Zebra YAML at the operator-provided TapDB configuration. The runtime uses the selected credential policy, CA file and database signing port for Aurora. The web process releases its fleet and embedded TapDB connections on shutdown.
+
+### New local database only
+
+Use `zday tapdb init-local` once to create a new local TapDB configuration. The local operator supplies the approved profile, runtime and operator accounts, tenant and global claim policy. The example assumes a tenant-scoped runtime without global claims and local PostgreSQL authentication. Supply `--governance-authorization-json` when required by the registry. For other credential models, use the native TapDB configuration command. Local bootstrap consumes that file without rewriting it.
+
+```bash
+zday --attribution "$ACTOR_FILE" tapdb init-local \
+  --issuance-profile-json "$ISSUANCE_PROFILE" \
+  --runtime-user "$RUNTIME_USER" --operator-user "$OPERATOR_USER" \
+  --tenant-id "$TENANT_ID" --no-allow-global-claims
+zday --attribution "$ACTOR_FILE" tapdb bootstrap local --no-gui
+zday --attribution "$ACTOR_FILE" tapdb prepare-templates
+```
+
+Use the operator's real values for the variables above. `ACTOR_FILE` names an absolute path to the attribution file and `ISSUANCE_PROFILE` contains the approved JSON object. Provision a simulator independently. Keep its database and credentials separate from the live fleet.
+
+## Existing integrations
+
+| Action | Version 11 behavior |
+| --- | --- |
+| Discover devices | A lab can select named subsets of its approved addresses. The original address list remains authoritative. [Network example](fleet_setup.md#manage-several-networks-in-one-lab) |
+| Read status | `printer list` reads stored fleet observations. Add `--live` to request an update within the site's rate limit. A timeout changes the attempt status and retains the last good reading. |
+| Parse status | Use `observation.flags`, `observation.observed_at`, `observation.last_attempt`, `observation.next` and `update.state` for a live request. Consumers of `live_status` or the old `online` boolean must switch to this representation. |
+| Copy a label | Supply the displayed public revision on import. Activation is lab-specific and needs an explicit grant. An update to the public file leaves each saved edition unchanged. |
+| Print | Keep the same request UUID while reconciling one operation. A failure to read or retain a required observation before dispatch produces `not_sent` when the job store accepts the receipt. A pending or missing receipt requires reconciliation. Never automatically send another label. |
+| Export recovery cards | Configure `ZEBRA_DAY_PUBLIC_BASE_URL` with the origin operators can open. Both PDF routes return HTTP 503 for missing, invalid or loopback origins. No printer query is needed to generate a card. |
+| Forward CLI commands | TapDB and daycog inherit the terminal’s stdout and stderr. The wrapper returns the child’s exit status. Place Zebra options first. Use `--` before child-only flags when the child command begins with an option. |
+
+### Child commands
+
+The TapDB wrapper carries the configured database, client and any supplied attribution into its child process. For a single daycog command, pass its own `--config` first after the separator. For Cognito administration across commands, set `ZEBRA_DAY_DAYCOG_CONFIG_PATH` to one absolute daycog YAML file. Its pool, client, region and domain must describe the intended deployment. User administration also needs an explicit named AWS profile in that file. Keep the Zebra and daycog configuration files separate. For `zday cognito bind`, set `ZEBRA_DAY_PUBLIC_BASE_URL` to the registered HTTPS origin. The command prints your callback and logout URLs without changing Cognito.
+
+```bash
+zday --config "$SERVICE_YAML" tapdb db -- status
+zday cognito daycog -- --help
+```
+
+### First label from the command line
+
+Use an explicit CLI attribution file matching a lab grant. List the public catalogue, choose the correct artwork and size, and copy the selected revision. This example saves a draft. The final command is a separate action for someone with activation permission. Supply the edition ID returned by the import.
+
+```bash
+zday template public
+zday --attribution "$ACTOR_FILE" template import-public tube-id --revision 1 --lab "$LAB_CODE"
+zday --attribution "$ACTOR_FILE" template activate "$EDITION_ID" --lab "$LAB_CODE"
+```
+
+A successful activation pins the private edition in this lab. A site using the existing named library must still complete its [migration](fleet_setup.md#move-existing-designs) before named jobs resolve private editions. For the GUI, follow [Design and activate a label](zebra_day_ui_guide.md#design-and-activate-a-label).
+
+## Dispatch and recovery
+
+```mermaid
+flowchart TD
+    A[Claim request UUID] --> B{Existing claim?}
+    B -->|Yes| C[Return the retained receipt]
+    B -->|No| D[Read identity and save required observation]
+    D -->|Failure before send| E[Record not_sent]
+    D -->|Ready| F[Send label]
+    F -->|Socket accepted all copies| G[Record submitted]
+    F -->|Interrupted| H[Record dispatch_unknown]
+    E -->|Receipt store unavailable| I[Reconcile the original request]
+    G -->|Receipt store unavailable| I
+    H --> I
+```
+
+See [Print receipts and retries](programatic_guide.md#print-receipts-and-retries) for the API. A completed socket write establishes dispatch. The operator checks the physical output.

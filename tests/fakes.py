@@ -4,6 +4,7 @@ from dataclasses import replace
 from typing import Any
 
 from daylily_tapdb.revisions import RevisionConflict
+
 from zebra_day.client import PrinterRecord
 
 
@@ -21,8 +22,11 @@ class FakeFleetRepository:
         return sorted(set(self.labs) | {lab for lab, _printer_id in self.printers})
 
     def upsert_lab(
-        self, lab: str, payload: dict[str, Any] | None = None,
-        *, expected_revision: int | None = None,
+        self,
+        lab: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        expected_revision: int | None = None,
     ) -> dict[str, Any]:
         body = {
             "lab": lab,
@@ -72,9 +76,13 @@ class FakeFleetRepository:
 
     def retain_observation(self, printer, observation, *, capture):
         manifest = dict(printer.device_manifest or {})
-        manifest.update(hardware=observation["identity"],
-                        loaded_media={**observation["media"], "observed_at": observation["observed_at"]})
-        self.upsert_printer(replace(printer, device_manifest=manifest, model=observation["identity"]["model"]))
+        manifest.update(
+            hardware=observation["identity"],
+            loaded_media={**observation["media"], "observed_at": observation["observed_at"]},
+        )
+        self.upsert_printer(
+            replace(printer, device_manifest=manifest, model=observation["identity"]["model"])
+        )
         self.record_observation(observation)
         return observation
 
@@ -85,7 +93,10 @@ class FakeFleetRepository:
         return self.templates.get(template_name)
 
     def upsert_template(
-        self, template_name: str, zpl_content: str, source: str = "package",
+        self,
+        template_name: str,
+        zpl_content: str,
+        source: str = "package",
         expected_revision: int | None = None,
     ) -> None:
         prior = self.templates.get(template_name)
@@ -114,6 +125,22 @@ class FakeFleetRepository:
 
     def record_drift(self, payload: dict[str, Any]) -> None:
         self.drifts.append(dict(payload))
+
+    def get_print_job(self, request_id):
+        return next((entry for entry in self.print_jobs if entry["job_id"] == request_id), None)
+
+    def claim_print_job(self, request_id, payload):
+        previous = self.get_print_job(request_id)
+        if previous:
+            return False, previous
+        job = dict(payload, job_id=request_id, job_euid="test_print_receipt")
+        self.print_jobs.append(job)
+        return True, job.copy()
+
+    def finish_print_job(self, request_id, payload):
+        stored = self.get_print_job(request_id)
+        stored.update(payload)
+        return dict(stored)
 
     def create_print_job(self, payload: dict[str, Any]) -> None:
         self.print_jobs.append(dict(payload))

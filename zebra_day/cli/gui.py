@@ -2,22 +2,21 @@
 
 from __future__ import annotations
 
-import importlib
 import json
 import os
 import signal
 import subprocess
 import sys
 import time
-from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING
 
 import typer
 from cli_core_yo import ccyo_out
+from cli_core_yo.certs import resolve_https_certs
 
-from zebra_day.cli._registry_v2 import (
+from zebra_day.cli._commands import (
     REQUIRED,
     REQUIRED_MUTATING,
     REQUIRED_MUTATING_LONG_RUNNING,
@@ -25,54 +24,12 @@ from zebra_day.cli._registry_v2 import (
 )
 from zebra_day.client import ZebraDayClient
 from zebra_day.settings import ZebraDaySettings
-from zebra_day.web.auth import setup_cognito_auth
 
 if TYPE_CHECKING:
     from cli_core_yo.registry import CommandRegistry
     from cli_core_yo.spec import CliSpec
 
-gui_app = typer.Typer(help="TapDB-backed web GUI management")
 SERVER_META_FILE = "server-meta.json"
-
-
-class _ResolvedCerts(Protocol):
-    cert_path: Path
-    key_path: Path
-
-
-class _ResolveHttpsCerts(Protocol):
-    def __call__(
-        self,
-        *,
-        cert_path: str | None,
-        key_path: str | None,
-        env: Mapping[str, str],
-        shared_certs_dir: Path,
-        generate_if_missing: bool,
-    ) -> _ResolvedCerts: ...
-
-
-class _SharedDayhoffCertsDir(Protocol):
-    def __call__(self, deployment_code: str) -> Path: ...
-
-
-def _load_tls_helpers() -> tuple[_ResolveHttpsCerts, _SharedDayhoffCertsDir]:
-    try:
-        certs_mod: Any = importlib.import_module("cli_core_yo.certs")
-    except ImportError as exc:
-        raise ImportError(
-            "cli_core_yo.certs.resolve_https_certs/shared_dayhoff_certs_dir are required"
-        ) from exc
-
-    if hasattr(certs_mod, "resolve_https_certs") and hasattr(certs_mod, "shared_dayhoff_certs_dir"):
-        return cast(_ResolveHttpsCerts, certs_mod.resolve_https_certs), cast(
-            _SharedDayhoffCertsDir, certs_mod.shared_dayhoff_certs_dir
-        )
-
-    raise ImportError("cli_core_yo.certs.resolve_https_certs/shared_dayhoff_certs_dir are required")
-
-
-resolve_https_certs, shared_dayhoff_certs_dir = _load_tls_helpers()
 
 
 def _pid_file(settings: ZebraDaySettings) -> Path:
@@ -131,9 +88,13 @@ def _running_pid(settings: ZebraDaySettings) -> int | None:
 
 
 def _ensure_runtime_ready(settings: ZebraDaySettings, auth_mode: str) -> None:
-    ZebraDayClient(settings)
-    if auth_mode == "cognito":
-        setup_cognito_auth(None, settings)
+    ZebraDayClient(settings).close()
+    if auth_mode != "none":
+        from dataclasses import replace
+
+        from zebra_day.web.auth import setup_browser
+
+        setup_browser(replace(settings, auth_mode=auth_mode))
 
 
 def _display_url(host: str, port: int, https_enabled: bool) -> str:
@@ -153,17 +114,12 @@ def _resolve_ssl(
             raise typer.BadParameter("--cert and --key require HTTPS; omit them with --no-ssl")
         return None, None, False
 
-    resolved = resolve_https_certs(
-        cert_path=cert,
-        key_path=key,
-        env=dict(os.environ),
-        shared_certs_dir=shared_dayhoff_certs_dir(settings.deployment_code),
-        generate_if_missing=False,
-    )
+    if not cert or not key:
+        raise typer.BadParameter("HTTPS requires --cert and --key with explicit file paths")
+    resolved = resolve_https_certs(cert_path=cert, key_path=key)
     return str(resolved.cert_path), str(resolved.key_path), True
 
 
-@gui_app.command("start")
 def start(
     port: int = typer.Option(8118, "--port", "-p", help="Port to bind"),
     host: str = typer.Option("localhost", "--host", help="Host to bind"),
@@ -218,6 +174,7 @@ def start(
     env["PYTHONUNBUFFERED"] = "1"
     env["ZEBRA_DAY_AUTH_MODE"] = selected_auth
     env["ZEBRA_DAY_DEPLOYMENT_CODE"] = settings.deployment_code
+    env["ZEBRA_DAY_CONFIG_PATH"] = str(settings.config_path)
     env.pop("SSL_CERT_FILE", None)
     env.pop("SSL_KEY_FILE", None)
 
@@ -259,7 +216,6 @@ def start(
         _clear_runtime_meta(settings)
 
 
-@gui_app.command("stop")
 def stop() -> None:
     """Stop the zebra_day web GUI."""
     settings = ZebraDaySettings.from_context()
@@ -273,21 +229,24 @@ def stop() -> None:
     ccyo_out.success(f"Stopped GUI process {pid}")
 
 
-@gui_app.command("restart")
 def restart(
     port: int = typer.Option(8118, "--port", "-p", help="Port to bind"),
     host: str = typer.Option("localhost", "--host", help="Host to bind"),
     ssl: bool = typer.Option(True, "--ssl/--no-ssl", help="Serve over HTTPS"),
+    cert: str | None = typer.Option(None, "--cert"),
+    key: str | None = typer.Option(None, "--key"),
 ) -> None:
     """Restart the zebra_day web GUI."""
     settings = ZebraDaySettings.from_context()
+    _resolve_ssl(settings, cert, key, ssl)
     if _running_pid(settings):
         stop()
         time.sleep(1)
-    start(port=port, host=host, ssl=ssl)
+    start(
+        port=port, host=host, ssl=ssl, cert=cert, key=key, background=True, reload=False, auth=None
+    )
 
 
-@gui_app.command("status")
 def status() -> None:
     """Show zebra_day GUI process and log status."""
     settings = ZebraDaySettings.from_context()

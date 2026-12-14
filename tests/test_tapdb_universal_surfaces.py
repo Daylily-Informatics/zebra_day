@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, FastAPI
-from fastapi.responses import HTMLResponse
+import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from tests.fakes import sample_repository
+from tests.runtime_config import configured_data, select_config, tapdb_target
 from zebra_day.client import ZebraDayClient
-from zebra_day.settings import ZebraDaySettings, build_default_config_template
+from zebra_day.settings import ZebraDaySettings
 from zebra_day.web.app import create_app
 
 
@@ -16,60 +17,14 @@ def _set_xdg(monkeypatch, tmp_path, deployment: str = "local") -> None:
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    monkeypatch.setenv("ZEBRA_DAY_DEPLOYMENT_CODE", deployment)
+    select_config(monkeypatch, tmp_path, deployment)
     monkeypatch.setenv("ZEBRA_DAY_SESSION_SECRET", f"test-secret-{deployment}")
     config_path = tmp_path / "config" / "zebra_day" / f"zebra-day-config-{deployment}.yaml"
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(
-        build_default_config_template(deployment).decode("utf-8"),
+        yaml.safe_dump(configured_data(tmp_path, deployment)),
         encoding="utf-8",
     )
-
-
-def _write_tapdb_config(settings: ZebraDaySettings) -> None:
-    settings.tapdb_config_path.parent.mkdir(parents=True, exist_ok=True)
-    settings.tapdb_config_path.write_text(
-        "meta:\n"
-        f"  client_id: {settings.tapdb_client_id}\n"
-        f"  database_name: {settings.tapdb_database_name}\n",
-        encoding="utf-8",
-    )
-
-
-def _dummy_tapdb_app() -> FastAPI:
-    app = FastAPI()
-
-    @app.get("/", response_class=HTMLResponse)
-    async def tapdb_home() -> HTMLResponse:
-        return HTMLResponse("<h1>Zebra Day TapDB</h1>")
-
-    return app
-
-
-def _dummy_dag_router() -> APIRouter:
-    router = APIRouter()
-
-    @router.get("/api/dag/search")
-    async def dag_search() -> dict[str, object]:
-        return {"items": [], "service": "zebra-day"}
-
-    @router.get("/api/dag/object/{euid}")
-    async def dag_object(euid: str) -> dict[str, str]:
-        return {"euid": euid, "service": "zebra-day"}
-
-    @router.get("/api/dag/data")
-    async def dag_data() -> dict[str, object]:
-        return {"items": [], "service": "zebra-day"}
-
-    @router.get("/api/dag/external")
-    async def dag_external() -> dict[str, object]:
-        return {"items": [], "service": "zebra-day"}
-
-    @router.get("/api/dag/external/object")
-    async def dag_external_object() -> dict[str, object]:
-        return {"items": [], "service": "zebra-day"}
-
-    return router
 
 
 def _route_paths(app) -> set[str]:
@@ -92,15 +47,7 @@ def _route_paths(app) -> set[str]:
 def _configured_app(monkeypatch, tmp_path):
     _set_xdg(monkeypatch, tmp_path)
     settings = ZebraDaySettings.from_context()
-    _write_tapdb_config(settings)
-    monkeypatch.setattr(
-        "zebra_day.web.tapdb_surfaces.create_tapdb_gui_app",
-        lambda **_kwargs: _dummy_tapdb_app(),
-    )
-    monkeypatch.setattr(
-        "zebra_day.web.tapdb_surfaces.create_tapdb_dag_router",
-        lambda **_kwargs: _dummy_dag_router(),
-    )
+    tapdb_target(settings, monkeypatch)
     monkeypatch.setattr("zebra_day.web.app.get_local_ip", lambda: "192.168.1.10")
     return create_app(
         auth="none",
@@ -116,18 +63,18 @@ def test_configured_app_mounts_tapdb_web_and_root_dag(monkeypatch, tmp_path) -> 
     paths = _route_paths(app)
 
     assert "/tapdb" in mounts
-    assert "/api/dag/search" in paths
-    assert "/api/dag/object/{euid}" in paths
+    assert "/api/dag/v2/search" in paths
+    assert "/api/dag/manifest" in paths
     assert app.state.tapdb_universal_configured is True
 
     with TestClient(app) as client:
         tapdb = client.get("/tapdb/")
-        search = client.get("/api/dag/search")
+        manifest = client.get("/api/dag/manifest")
 
     assert tapdb.status_code == 200
     assert "Zebra Day TapDB" in tapdb.text
-    assert search.status_code == 200
-    assert search.json()["service"] == "zebra-day"
+    assert manifest.status_code == 200
+    assert manifest.json()["service_id"] == "zebra-day"
 
 
 def test_anonymous_mode_cannot_supply_embedded_tapdb_write_identity():
@@ -150,28 +97,20 @@ def test_obs_services_advertises_tapdb_dag_when_configured(monkeypatch, tmp_path
     assert response.status_code == 200
     payload = response.json()
     paths = {item["path"] for item in payload["endpoints"]}
-    assert "/api/dag/object/{euid}" in paths
-    assert "/api/dag/data" in paths
-    assert "/api/dag/search" in paths
-    assert "/api/dag/external" in paths
-    assert "/api/dag/external/object" in paths
-    assert "tapdb.dag_v1" in payload["extensions"]
-    assert "typed_external_identifier" in payload["external_ref_models"]
-    assert payload["tapdb_dag_contract_version"] == "dag:v1"
+    assert "/api/dag/v2/object/{euid}" in paths
+    assert "/api/dag/v2/search" in paths
+    assert payload["dag_v2"]["service_id"] == "zebra-day"
+    assert payload["dag_v2"]["contract"] == "dag:v2"
+    assert "tapdb.dag_v2" in payload["extensions"]
+    assert payload["dag_v2"]["features"]["typed_external_identifiers"] is True
 
 
-def test_missing_tapdb_config_records_unconfigured_state(monkeypatch, tmp_path) -> None:
+def test_missing_tapdb_config_blocks_startup(monkeypatch, tmp_path) -> None:
     _set_xdg(monkeypatch, tmp_path)
     settings = ZebraDaySettings.from_context()
     monkeypatch.setattr("zebra_day.web.app.get_local_ip", lambda: "192.168.1.10")
 
-    app = create_app(
-        auth="none",
-        client=ZebraDayClient(settings=settings, repository=sample_repository()),
-    )
-
-    assert app.state.tapdb_universal_configured is False
-    assert str(settings.tapdb_config_path) in app.state.tapdb_universal_config_error
-    assert "/tapdb" not in {
-        str(getattr(route, "path", "")) for route in app.routes if getattr(route, "app", None)
-    }
+    with pytest.raises(FileNotFoundError, match="TapDB config file is required"):
+        create_app(
+            auth="none", client=ZebraDayClient(settings=settings, repository=sample_repository())
+        )

@@ -22,12 +22,15 @@ def _set_xdg(monkeypatch, tmp_path, deployment="local") -> None:
     monkeypatch.setenv("ZEBRA_DAY_DEPLOYMENT_CODE", deployment)
     monkeypatch.setenv("CONDA_DEFAULT_ENV", f"ZEBRA_DAY-{deployment}")
     monkeypatch.setenv("CONDA_PREFIX", str(tmp_path / "conda" / deployment))
-    monkeypatch.delenv("ZEBRA_DAY_CONFIG_PATH", raising=False)
     config_path = tmp_path / "config" / "zebra_day" / f"zebra-day-config-{deployment}.yaml"
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    config_path.write_text(
-        build_default_config_template(deployment).decode("utf-8"),
-        encoding="utf-8",
+    monkeypatch.setenv("ZEBRA_DAY_CONFIG_PATH", str(config_path))
+    _write_config_with_tapdb_paths(
+        deployment=deployment,
+        config_path=config_path,
+        tapdb_config_path=tmp_path / "tapdb.yaml",
+        domain_registry_path=tmp_path / "domain.json",
+        prefix_registry_path=tmp_path / "ownership.json",
     )
 
 
@@ -77,6 +80,10 @@ def test_root_no_auth_updates_effective_auth_mode(monkeypatch, tmp_path):
         def list_label_profiles(self):
             return ["tube_2inX1in"]
 
+    from contextlib import nullcontext
+
+    monkeypatch.setattr("zebra_day.cli.config_extra.cli_attribution_scope", nullcontext)
+    monkeypatch.setattr("zebra_day.label_library.library", lambda client, code: [])
     monkeypatch.setattr("zebra_day.cli.config_extra.ZebraDayClient", _FakeClient)
 
     result = runner.invoke(zebra_cli.app, ["--no-auth", "config", "status"])
@@ -115,10 +122,11 @@ def test_tapdb_passthrough_uses_runtime_namespace(monkeypatch, tmp_path):
         stdout = "ok\n"
         stderr = ""
 
-    def fake_run(cmd, env, capture_output, text):
+    def fake_run(cmd, env):
         assert all(isinstance(part, str) for part in cmd)
         recorded["cmd"] = cmd
         recorded["env"] = env
+        print("ok")
         return _Completed()
 
     monkeypatch.setattr("zebra_day.cli.tapdb.subprocess", SimpleNamespace(run=fake_run))
@@ -130,6 +138,10 @@ def test_tapdb_passthrough_uses_runtime_namespace(monkeypatch, tmp_path):
         "tapdb",
         "--config",
         str(tapdb_config_path),
+        "--client-id",
+        "zebra-day",
+        "--database-name",
+        "zebra-day-dev1",
         "db",
         "status",
     ]
@@ -141,7 +153,7 @@ def test_tapdb_passthrough_uses_runtime_namespace(monkeypatch, tmp_path):
     assert "ok" in result.output
 
 
-def test_bootstrap_local_initializes_namespace_config_before_bootstrap(monkeypatch, tmp_path):
+def test_bootstrap_local_uses_existing_namespace_config(monkeypatch, tmp_path):
     _set_xdg(monkeypatch, tmp_path, deployment="dev1")
     config_path = tmp_path / "config" / "zebra_day" / "zebra-day-config-dev1.yaml"
     tapdb_config_path = tmp_path / "tapdb" / "zebra-day" / "zebra-day-dev1" / "tapdb-config.yaml"
@@ -163,85 +175,26 @@ def test_bootstrap_local_initializes_namespace_config_before_bootstrap(monkeypat
         stdout = "ok\n"
         stderr = ""
 
-    def fake_run(cmd, env, capture_output, text):
+    def fake_run(cmd, env):
         assert all(isinstance(part, str) for part in cmd)
         commands.append(cmd)
         return _Completed()
 
     monkeypatch.setattr("zebra_day.cli.tapdb.subprocess", SimpleNamespace(run=fake_run))
 
+    tapdb_config_path.parent.mkdir(parents=True, exist_ok=True)
+    tapdb_config_path.write_text("target: {}\n", encoding="utf-8")
     result = runner.invoke(zebra_cli.app, ["tapdb", "bootstrap", "local", "--no-gui"])
     assert result.exit_code == 0
-    assert tapdb_config_path.parent.is_dir()
     assert commands == [
         [
             "tapdb",
             "--config",
             str(tapdb_config_path),
-            "db-config",
-            "init",
             "--client-id",
             "zebra-day",
             "--database-name",
             "zebra-day-dev1",
-            "--schema-name",
-            "tapdb_zebra_day_dev1",
-            "--owner-repo-name",
-            "zebra-day",
-            "--domain-code",
-            "Z",
-            "--domain-registry-path",
-            str(domain_registry_path),
-            "--prefix-ownership-registry-path",
-            str(prefix_registry_path),
-            "--engine-type",
-            "local",
-            "--host",
-            "localhost",
-            "--port",
-            "5544",
-            "--ui-port",
-            "8118",
-            "--user",
-            "postgres",
-            "--database",
-            "tapdb_dev1",
-        ],
-        [
-            "tapdb",
-            "--config",
-            str(tapdb_config_path),
-            "--client-id",
-            "zebra-day",
-            "--database-name",
-            "zebra-day-dev1",
-            "db-config",
-            "update",
-            "--owner-repo-name",
-            "zebra-day",
-            "--domain-code",
-            "Z",
-            "--domain-registry-path",
-            str(domain_registry_path),
-            "--prefix-ownership-registry-path",
-            str(prefix_registry_path),
-            "--engine-type",
-            "local",
-            "--host",
-            "localhost",
-            "--port",
-            "5544",
-            "--ui-port",
-            "8118",
-            "--database",
-            "tapdb_dev1",
-            "--schema-name",
-            "tapdb_zebra_day_dev1",
-        ],
-        [
-            "tapdb",
-            "--config",
-            str(tapdb_config_path),
             "bootstrap",
             "local",
             "--no-gui",

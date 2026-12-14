@@ -7,47 +7,39 @@
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <link rel="stylesheet" href="/static/zebra_modern.css?v={{ cache_bust | default('1') }}">
+    <link rel="stylesheet" href="/static/workspace.css?v={{ cache_bust }}">
     {% block extra_head %}{% endblock %}
 </head>
 <body>
     {% include "modern/_chrome.html" %}
-    <!-- Zebra stripe accent bar -->
-    <div class="zebra-stripe-bar"></div>
-    
-    <!-- Header -->
-    <header class="header">
-        <div class="container">
-            <div class="header-content">
-                <a href="/" class="logo">
-                    <svg class="logo-icon" viewBox="0 0 32 32" width="32" height="32">
-                        <rect width="32" height="32" rx="6" fill="#1a1a2e"/>
-                        <path d="M6 8h20v3H6zM6 14h20v3H6zM6 20h20v3H6z" fill="#fff"/>
-                        <text x="16" y="22" font-family="Inter,sans-serif" font-size="14" font-weight="700" fill="#6366f1" text-anchor="middle">Z</text>
-                    </svg>
-                    <span>Zebra Day</span>
-                </a>
-                <button class="menu-toggle" id="menu-toggle" aria-label="Toggle menu">
-                    <i class="fas fa-bars"></i>
-                </button>
-                <nav class="nav">
-                    <ul class="nav-links" id="nav-links">
-                        <li><a href="/" class="nav-link {% if active_page == 'dashboard' %}active{% endif %}"><i class="fas fa-home"></i> Dashboard</a></li>
-                        <li><a href="/printers" class="nav-link {% if active_page == 'printers' %}active{% endif %}"><i class="fas fa-print"></i> Printers</a></li>
-                        <li><a href="/templates" class="nav-link {% if active_page == 'templates' %}active{% endif %}"><i class="fas fa-file-code"></i> Templates</a></li>
-                        <li><a href="/print" class="nav-link {% if active_page == 'print' %}active{% endif %}"><i class="fas fa-tag"></i> Print Label</a></li>
-                        <li><a href="/config" class="nav-link {% if active_page == 'config' %}active{% endif %}"><i class="fas fa-cog"></i> Config</a></li>
-                        <li><a href="/admin" class="nav-link {% if active_page == 'admin' %}active{% endif %}"><i class="fas fa-shield-halved"></i> Admin</a></li>
-                        {% if auth_enabled %}
-                        {% if is_authenticated %}
-                        <li><a href="/auth/logout" class="nav-link"><i class="fas fa-right-from-bracket"></i> Logout</a></li>
-                        {% else %}
-                        <li><a href="/auth/login" class="nav-link"><i class="fas fa-right-to-bracket"></i> Login</a></li>
-                        {% endif %}
-                        {% endif %}
-                    </ul>
-                </nav>
-            </div>
-        </div>
+    <header class="zd-mast">
+      <div class="zd-wrap zd-mast-inner">
+        <a class="zd-logo" href="/" aria-label="Zebra Day home">
+          <svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true">
+            <rect width="36" height="36" rx="10" fill="currentColor"/>
+            <path fill="white" d="M7 8h22l-3 5H7zm3 8h14l-3 4H7zm0 7h19v5H7z"/>
+          </svg>Zebra Day
+        </a>
+        <nav aria-label="Workspace" class="zd-nav">
+          {% for key,path,title in [('dashboard','/','Overview'),('printers','/printers','Fleet'),
+              ('discovery','/discovery','Discovery'),('templates','/templates','Labels'),
+              ('print','/print','Print'),('jobs','/jobs','Jobs')] %}
+          <a href="{{ path }}" {% if key == active_page %}aria-current="page"{% endif %}>{{ title }}</a>
+          {% endfor %}
+        </nav>
+        <details class="zd-user">
+          <summary aria-label="Account and settings">{{ (user_name or 'ZD')[:2] | upper }} <span>⌄</span></summary>
+          <div>
+            <b>{{ user_name or 'Zebra Day' }}</b>
+            <small>{{ auth_mode }} · {{ storage_mode | upper }} · {{ tapdb_namespace }}</small>
+            <div id="appearance" data-broker="{{ 'yes' if auth_mode == 'external_broker' and is_authenticated else 'no' }}"></div>
+            <a href="/config">Configuration</a>
+            {% if is_admin %}<a href="/admin">Administration</a>{% endif %}
+            <a href="/docs">API documentation</a>
+            {% if auth_enabled %}<a href="{{ '/auth/logout' if is_authenticated else '/auth/login' }}">{{ 'Sign out' if is_authenticated else 'Sign in' }}</a>{% endif %}
+          </div>
+        </details>
+      </div>
     </header>
 
     <!-- Toast notifications container -->
@@ -78,27 +70,6 @@
     <!-- Main content -->
     <main class="main">
         <div class="container">
-            <section class="card mb-lg" style="padding: 1rem 1.25rem;">
-                <div style="display:flex; gap:1rem; flex-wrap:wrap; align-items:center; justify-content:space-between;">
-                    <div>
-                        <strong>Storage:</strong> {{ storage_mode | upper }}
-                        <span class="footer-sep">•</span>
-                        <strong>Auth:</strong> {{ auth_mode | upper }}
-                    </div>
-                    <div>
-                        {% if auth_enabled and is_authenticated %}
-                        <span><i class="fas fa-user-check"></i> {{ user_name or 'authenticated' }}</span>
-                        {% elif auth_enabled %}
-                        <span><i class="fas fa-user-lock"></i> sign-in required</span>
-                        {% else %}
-                        <span><i class="fas fa-triangle-exclamation"></i> no auth override enabled</span>
-                        {% endif %}
-                    </div>
-                </div>
-                <div class="text-muted" style="margin-top:0.5rem;">
-                    TapDB namespace: {{ tapdb_namespace | default('unconfigured') }}
-                </div>
-            </section>
             {% block content %}{% endblock %}
         </div>
     </main>

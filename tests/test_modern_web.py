@@ -1,18 +1,19 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlparse
 
+import pytest
+import yaml
 from fastapi.testclient import TestClient
 
+from tests.browser_auth import configure_cognito
 from tests.fakes import sample_repository
+from tests.runtime_config import configured_data, select_config, tapdb_target
 from zebra_day import __version__
 from zebra_day.client import ZebraDayClient
-from zebra_day.settings import ZebraDaySettings, build_default_config_template
+from zebra_day.settings import ZebraDaySettings
 from zebra_day.web.app import create_app
-from zebra_day.web.auth import SessionPrincipal, build_user_identity
 
 
 def _set_xdg(monkeypatch, tmp_path, deployment="local") -> None:
@@ -21,12 +22,36 @@ def _set_xdg(monkeypatch, tmp_path, deployment="local") -> None:
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    monkeypatch.setenv("ZEBRA_DAY_DEPLOYMENT_CODE", deployment)
-    monkeypatch.setenv("ZEBRA_DAY_SESSION_SECRET", f"test-secret-{deployment}")
+    select_config(monkeypatch, tmp_path, deployment)
+    monkeypatch.setenv(
+        "ZEBRA_DAY_SESSION_SECRET", f"isolated-test-signing-key-for-zebra-day-{deployment}"
+    )
     config_path = tmp_path / "config" / "zebra_day" / f"zebra-day-config-{deployment}.yaml"
     config_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = configured_data(tmp_path, deployment)
+    payload["authentication"]["allowed_email_domains"].append("example.com")
+    payload["fleet"] = {
+        "labs": {
+            lab: {
+                "organization": "test",
+                "site": "office",
+                "grants": {},
+                "library": "existing",
+                "role_grants": {
+                    "https://cognito-idp.us-west-2.amazonaws.com/us-west-2_Example": {
+                        "ADMIN": ["view", "design", "activate", "manage", "print", "observe"],
+                        "OPERATOR": ["view", "print"],
+                    }
+                },
+                "discovery": [f"192.168.1.{n}" for n in range(1, 255)] if lab == "default" else [],
+                "http_port": 80,
+            }
+            for lab in ("default", "ops")
+        },
+        "rates": {"office": {"updates": 3, "period_seconds": 60}},
+    }
     config_path.write_text(
-        build_default_config_template(deployment).decode("utf-8"),
+        yaml.safe_dump(payload, sort_keys=False),
         encoding="utf-8",
     )
 
@@ -34,71 +59,41 @@ def _set_xdg(monkeypatch, tmp_path, deployment="local") -> None:
 def _seed_client(tmp_path, monkeypatch, deployment="local") -> ZebraDayClient:
     _set_xdg(monkeypatch, tmp_path, deployment=deployment)
     settings = ZebraDaySettings.from_context()
-    return ZebraDayClient(settings=settings, repository=sample_repository())
+    tapdb_target(settings, monkeypatch)
+    from contextlib import nullcontext
+    from types import SimpleNamespace
 
-
-def _make_cognito_binding(claims: dict[str, object], profile_claims: dict[str, object]):
-    def resolve_principal(token_payload, request):
-        del request
-        del token_payload
-        merged_claims = dict(claims)
-        merged_claims.update(profile_claims)
-        identity = build_user_identity(
-            merged_claims,
-            SimpleNamespace(
-                cognito_group_role_map={
-                    "zebra-day-admin": "ADMIN",
-                    "zebra-day-operator": "OPERATOR",
-                },
-                allowed_email_domains=["example.com", "lsmc.com"],
-            ),
-        )
-        return SessionPrincipal(
-            user_sub=identity["sub"],
-            email=identity["email"],
-            name=identity["name"],
-            roles=identity["roles"],
-            cognito_groups=identity["cognito_groups"],
-            auth_mode=identity["auth_mode"],
-            authenticated_at="2026-04-02T00:00:00+00:00",
-            server_instance_id=None,
-            app_context={},
-        )
-
-    return SimpleNamespace(
-        config=SimpleNamespace(
-            cognito_domain="example.com",
-            user_pool_id="pool",
-            app_client_id="client",
-        ),
-        build_logout_url=lambda request: "https://example.com/logout",
-        resolve_principal=resolve_principal,
+    db = SimpleNamespace(
+        lab=lambda lab: lab,
+        children=lambda *args: SimpleNamespace(all=lambda: []),
+        grants=lambda *args: set(),
     )
+    monkeypatch.setattr("zebra_day.label_library.store", lambda client: nullcontext(db))
+    return ZebraDayClient(settings=settings, repository=sample_repository())
 
 
 def _make_cognito_app(
     tmp_path, monkeypatch, *, claims: dict[str, object], profile_claims: dict[str, object]
 ):
-    _set_xdg(monkeypatch, tmp_path)
-    monkeypatch.setenv("COGNITO_REGION", "us-west-2")
-    monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool")
-    monkeypatch.setenv("COGNITO_APP_CLIENT_ID", "client")
-    monkeypatch.setenv("COGNITO_DOMAIN", "example.com")
-    monkeypatch.setattr(
-        "zebra_day.web.app.setup_cognito_auth",
-        lambda app, settings: _make_cognito_binding(claims, profile_claims),
-    )
-    monkeypatch.setattr(
-        "daylily_auth_cognito.browser.session.exchange_authorization_code_async",
-        AsyncMock(
-            return_value={
-                "access_token": "access-token",
-                "id_token": "id-token",
-            }
-        ),
-    )
+    configure_cognito(monkeypatch, claims, profile_claims)
     monkeypatch.setattr("zebra_day.web.app.get_local_ip", lambda: "192.168.1.10")
     return create_app(auth="cognito", client=_seed_client(tmp_path, monkeypatch))
+
+
+def _admin_app(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        "zebra_day.client.store",
+        lambda _service: nullcontext(SimpleNamespace(grants=lambda lab, kind: set())),
+    )
+    return _make_cognito_app(
+        tmp_path,
+        monkeypatch,
+        claims={"sub": "admin", "cognito:groups": ["zebra-day-admin"]},
+        profile_claims={"email": "admin@example.com", "name": "Administrator"},
+    )
 
 
 def _cognito_client(app):
@@ -140,7 +135,7 @@ def _authenticate_session(test_client: TestClient) -> None:
         f"/auth/callback?code=valid-code&state={state}",
         follow_redirects=False,
     )
-    assert callback_response.status_code == 302
+    assert callback_response.status_code == 303
     assert callback_response.headers["location"] == "/"
 
 
@@ -151,7 +146,8 @@ def test_root_route_renders(monkeypatch, tmp_path):
         response = client.get("/")
     assert response.status_code == 200
     assert "LOCAL" in response.text
-    assert "TapDB-backed printer fleet state" in response.text
+    assert 'data-screen="dashboard"' in response.text
+    assert "Overview · Zebra Day" in response.text
 
 
 def test_runtime_route_inventory_covers_top_level_routes_and_mount_boundaries(
@@ -161,6 +157,45 @@ def test_runtime_route_inventory_covers_top_level_routes_and_mount_boundaries(
     base_app = create_app(auth="none", client=_seed_client(tmp_path, monkeypatch))
     base_routes, base_mounts = _runtime_inventory(base_app)
     expected_base_routes = {
+        ("GET", "/api/dag/manifest"),
+        ("GET", "/api/dag/v2/data"),
+        ("GET", "/api/dag/v2/object/{euid}"),
+        ("GET", "/api/dag/v2/search"),
+        ("GET", "/api/v1/fleet/scope"),
+        ("GET", "/api/v1/fleet/{lab}"),
+        ("GET", "/api/v1/fleet/{lab}/jobs"),
+        ("GET", "/api/v1/fleet/{lab}/labels"),
+        ("GET", "/api/v1/fleet/{lab}/migration"),
+        ("GET", "/api/v1/labs/{lab}/printers/{printer_euid}/configurations"),
+        ("GET", "/api/v1/print/jobs/{request_id}"),
+        ("GET", "/discovery"),
+        ("GET", "/jobs"),
+        ("GET", "/printers/{lab}/recovery-cards.pdf"),
+        ("GET", "/printers/{lab}/{printer_euid}"),
+        ("GET", "/printers/{lab}/{printer_euid}/recovery-card.pdf"),
+        ("POST", "/api/v1/fleet/{lab}/activate"),
+        ("POST", "/api/v1/fleet/{lab}/bind"),
+        ("POST", "/api/v1/fleet/{lab}/discovery"),
+        ("POST", "/api/v1/fleet/{lab}/labels"),
+        ("POST", "/api/v1/fleet/{lab}/labels/import"),
+        ("POST", "/api/v1/fleet/{lab}/labels/{uid}/activate"),
+        ("POST", "/api/v1/fleet/{lab}/labels/{uid}/share"),
+        ("POST", "/api/v1/fleet/{lab}/migrate"),
+        ("POST", "/api/v1/fleet/{lab}/preview"),
+        ("POST", "/api/v1/fleet/{lab}/printers/{uid}/refresh"),
+        ("POST", "/api/v1/fleet/{lab}/printers/{uid}/share"),
+        ("POST", "/api/v1/fleet/{lab}/printers/{uid}/transfer"),
+        ("POST", "/api/v1/fleet/{lab}/simulation"),
+        ("POST", "/api/v1/labs/{lab}/printers/{printer_euid}/configurations"),
+        ("POST", "/api/v1/labs/{lab}/printers/{printer_euid}/configurations/{snapshot}/compare"),
+        ("POST", "/api/v1/labs/{lab}/printers/{printer_euid}/device-metadata"),
+        ("POST", "/api/v1/labs/{lab}/printers/{printer_euid}/device-metadata/read"),
+        ("POST", "/api/v1/labs/{lab}/printers/{printer_euid}/media"),
+        ("POST", "/api/v1/labs/{lab}/printers/{printer_euid}/operations"),
+        ("POST", "/api/v1/private-labels/print"),
+        ("POST", "/api/v1/private-labels/render/{fmt}"),
+        ("PUT", "/api/v1/fleet/{lab}/printers/{uid}/monitor"),
+        ("PUT", "/api/v1/fleet/{lab}/rate"),
         ("GET", "/"),
         ("GET", "/admin"),
         ("GET", "/printers"),
@@ -211,7 +246,7 @@ def test_runtime_route_inventory_covers_top_level_routes_and_mount_boundaries(
         ("GET", "/redoc"),
         ("GET", "/api/redoc"),
     }
-    expected_mounts = {"/static", "/generated"}
+    expected_mounts = {"/static", "/generated", "/tapdb"}
     if (base_app.state.pkg_path / "etc").exists():
         expected_mounts.add("/etc")
 
@@ -242,7 +277,7 @@ def test_health_and_observability_routes(monkeypatch, tmp_path):
         payload = client.get("/obs_services").json()
     assert payload["contract_version"] == "v3"
     assert payload["service"] == "zebra-day"
-    assert payload["extensions"] == ["zebra_day.observability_v1"]
+    assert payload["extensions"] == ["zebra_day.observability_v1", "tapdb.dag_v2"]
     assert "/api/anomalies" not in {item["path"] for item in payload["endpoints"]}
 
 
@@ -252,8 +287,12 @@ def test_api_routes_use_tapdb_native_shapes(monkeypatch, tmp_path):
         "zebra_day.client.render_zpl_preview", lambda zpl, path: path.write_bytes(b"png")
     )
     monkeypatch.setattr("zebra_day.client.send_zpl_code", lambda zpl, ip: None)
-    app = create_app(auth="none", client=_seed_client(tmp_path, monkeypatch))
-    with TestClient(app) as client:
+    monkeypatch.setattr(
+        ZebraDayClient, "observe_for_print", lambda *args: {"identity": {"dots_per_mm": 8}}
+    )
+    app = _admin_app(tmp_path, monkeypatch)
+    with _cognito_client(app) as client:
+        _authenticate_session(client)
         labs = client.get("/api/v1/labs")
         create_lab = client.post(
             "/api/v1/labs",
@@ -298,28 +337,21 @@ def test_additional_api_routes_have_direct_smokes(monkeypatch, tmp_path):
                 "printer_name": "Discovery Printer",
                 "model": "ZD421",
                 "serial": "DISC-2",
-                "notes": "zpl+http(80)",
+                "notes": "zpl",
             }
         ],
     )
 
-    class _FakeZebraPrinter:
-        def __init__(self, ip_address: str, port: int = 9100) -> None:
-            self.ip_address = ip_address
-            self.port = port
+    monkeypatch.setattr(
+        "zebra_day.device_metadata.read", lambda probe: {"fields": {"zebra_euid": ""}}
+    )
+    monkeypatch.setattr(
+        "zebra_day.monitoring.refresh", lambda service, device: {"state": "updated"}
+    )
 
-        def get_host_identification(self, timeout: int):
-            _ = timeout
-            return {"model": "ZD620"}
-
-        def get_serial_number(self, timeout: int):
-            _ = timeout
-            return "SER123"
-
-    monkeypatch.setattr("zebra_day.cmd_mgr.ZebraPrinter", _FakeZebraPrinter)
-
-    app = create_app(auth="none", client=_seed_client(tmp_path, monkeypatch))
-    with TestClient(app) as client:
+    app = _admin_app(tmp_path, monkeypatch)
+    with _cognito_client(app) as client:
+        _authenticate_session(client)
         printer_detail = client.get("/api/v1/labs/default/printers/default-printer-0001")
         printer_patch = client.patch(
             "/api/v1/labs/default/printers/default-printer-0001",
@@ -372,7 +404,7 @@ def test_additional_api_routes_have_direct_smokes(monkeypatch, tmp_path):
     assert discover.json()[0]["printer_euid"]
     assert "printer_id" not in discover.json()[0]
     assert "euid" not in discover.json()[0]
-    assert discover.json()[0]["discovery_source"] == "zpl+http(80)"
+    assert discover.json()[0]["discovery_source"] == "zpl"
     assert missing_lab_discover.status_code == 404
     assert "Create the lab before scanning printers" in missing_lab_discover.json()["detail"]
     assert sync.status_code == 200
@@ -401,18 +433,17 @@ def test_additional_api_routes_have_direct_smokes(monkeypatch, tmp_path):
 
 
 def test_printer_patch_requires_the_revision_from_original_get(monkeypatch, tmp_path):
-    app = create_app(auth="none", client=_seed_client(tmp_path, monkeypatch))
+    app = _admin_app(tmp_path, monkeypatch)
     path = "/api/v1/labs/default/printers/default-printer-0001"
-    with TestClient(app) as client:
+    with _cognito_client(app) as client:
+        _authenticate_session(client)
         original = client.get(path)
         revision = original.json()["record_revision"]
         missing = client.patch(path, json={"notes": "unversioned proposal"})
         accepted = client.patch(
             path, json={"notes": "first proposal", "expected_revision": revision}
         )
-        stale = client.patch(
-            path, json={"notes": "stale proposal", "expected_revision": revision}
-        )
+        stale = client.patch(path, json={"notes": "stale proposal", "expected_revision": revision})
         current = client.get(path)
 
     assert original.status_code == 200
@@ -426,8 +457,9 @@ def test_printer_patch_requires_the_revision_from_original_get(monkeypatch, tmp_
 
 def test_config_and_templates_pages_are_tapdb_only(monkeypatch, tmp_path):
     monkeypatch.setattr("zebra_day.web.app.get_local_ip", lambda: "192.168.1.10")
-    app = create_app(auth="none", client=_seed_client(tmp_path, monkeypatch))
-    with TestClient(app) as client:
+    app = _admin_app(tmp_path, monkeypatch)
+    with _cognito_client(app) as client:
+        _authenticate_session(client)
         config_response = client.get("/config")
         templates_response = client.get("/templates")
     assert "Effective Config" in config_response.text
@@ -436,39 +468,30 @@ def test_config_and_templates_pages_are_tapdb_only(monkeypatch, tmp_path):
     assert "Add Lab Code" in config_response.text
     assert 'id="config-create-lab-form"' in config_response.text
     assert "/api/v1/labs" in config_response.text
-    assert "Shared Templates" in templates_response.text
+    assert 'data-screen="templates"' in templates_response.text
     assert "Import Local Templates to DynamoDB" not in templates_response.text
     assert __version__ in config_response.text
 
 
 def test_config_page_redacts_secrets_and_admin_footer_contains_git_metadata(monkeypatch, tmp_path):
     monkeypatch.setattr("zebra_day.web.app.get_local_ip", lambda: "192.168.1.10")
-    config_path = tmp_path / "config" / "zebra_day" / "zebra-day-config-local.yaml"
-    config_path.parent.mkdir(parents=True, exist_ok=True)
-    config_path.write_text(
-        (
-            "authentication:\n"
-            "  session_secret_key: super-secret\n"
-            "tapdb:\n"
-            "  client_id: zebra-day\n"
-            "  database_name: zebra-day-local\n"
-            "ui:\n"
-            "  show_environment_chrome: false\n"
-        ),
-        encoding="utf-8",
-    )
     monkeypatch.setenv("INTERNAL_API_KEY", "internal-secret-token")
-    app = create_app(auth="none", client=_seed_client(tmp_path, monkeypatch))
+    app = _admin_app(tmp_path, monkeypatch)
 
-    with TestClient(app) as client:
+    with _cognito_client(app) as client:
+        _authenticate_session(client)
         config_response = client.get("/config")
         admin_response = client.get("/admin")
 
-    assert "super-secret" not in config_response.text
+    assert config_response.status_code == 200 and admin_response.status_code == 200
+    assert app.state.settings.session_secret_key not in config_response.text
+    assert "LSMC Login target" in admin_response.text
+    assert "Login GUI target" in admin_response.text
+    assert "4.5.18" in admin_response.text
     assert "internal-secret-token" not in config_response.text
     assert "configured" in config_response.text
     assert "Active Config Path" in config_response.text
-    assert "branch " in admin_response.text
+    assert "ref " in admin_response.text
     assert "tag " in admin_response.text
     assert "commit " in admin_response.text
     assert __version__ in admin_response.text
@@ -476,8 +499,9 @@ def test_config_page_redacts_secrets_and_admin_footer_contains_git_metadata(monk
 
 def test_additional_gui_docs_and_auth_routes_have_direct_smokes(monkeypatch, tmp_path):
     monkeypatch.setattr("zebra_day.web.app.get_local_ip", lambda: "192.168.1.10")
-    app = create_app(auth="none", client=_seed_client(tmp_path, monkeypatch))
-    with TestClient(app) as client:
+    app = _admin_app(tmp_path, monkeypatch)
+    with _cognito_client(app) as client:
+        _authenticate_session(client)
         printers_by_lab = client.get("/printers/default")
         missing_lab = client.get("/printers/SS")
         print_page = client.get(
@@ -488,18 +512,17 @@ def test_additional_gui_docs_and_auth_routes_have_direct_smokes(monkeypatch, tmp
         api_docs = client.get("/api/docs")
         redoc = client.get("/redoc")
         api_redoc = client.get("/api/redoc")
+        assert client.get("/api/v1/labs/SS/printers").status_code == 404
         logout_get = client.get("/auth/logout", follow_redirects=False)
         logout_post = client.post("/auth/logout", follow_redirects=False)
 
     assert printers_by_lab.status_code == 200
-    assert "Bench Printer" in printers_by_lab.text
-    assert "Wait Per IP (s)" in printers_by_lab.text
+    assert 'data-screen="printers"' in printers_by_lab.text
+    assert 'data-lab="default"' in printers_by_lab.text
     assert missing_lab.status_code == 200
-    assert "Create Lab First" in missing_lab.text
-    assert "Lab <strong>SS</strong> is not configured yet" in missing_lab.text
-    assert "create-lab-form" in missing_lab.text
+    assert 'data-lab="SS"' in missing_lab.text
     assert print_page.status_code == 200
-    assert "Print Label" in print_page.text
+    assert 'data-screen="print"' in print_page.text
     assert openapi.status_code == 200
     assert "/api/v1/print/resolve" in openapi.json()["paths"]
     assert docs.status_code == 200
@@ -511,9 +534,9 @@ def test_additional_gui_docs_and_auth_routes_have_direct_smokes(monkeypatch, tmp
     assert api_redoc.status_code == 200
     assert "redoc.standalone.js" in api_redoc.text
     assert logout_get.status_code == 302
-    assert logout_get.headers["location"] == "/login"
+    assert logout_get.headers["location"].startswith("https://example.com/logout?")
     assert logout_post.status_code == 302
-    assert logout_post.headers["location"] == "/login"
+    assert logout_post.headers["location"].startswith("https://example.com/logout?")
 
 
 def test_printer_scan_stream_reports_progress_and_uses_wait(monkeypatch, tmp_path):
@@ -596,7 +619,7 @@ def test_login_page_renders_canonical_auth_cta(tmp_path, monkeypatch):
     assert "location" not in response.headers
     assert "/auth/login?next=/admin" in response.text
     assert "LOCAL" in response.text
-    assert "branch " in response.text
+    assert "ref " in response.text
     assert "tag " in response.text
     assert "commit " in response.text
 
@@ -632,11 +655,11 @@ def test_auth_login_redirects_to_cognito_hosted_ui(tmp_path, monkeypatch):
         claims={"sub": "user", "username": "user", "cognito:groups": ["zebra-day-operator"]},
         profile_claims={"email": "user@example.com", "name": "Example User"},
     )
-    assert app.state.web_session_config.session_cookie_name == "zebra_day_session"
-    assert app.state.web_session_config.allow_insecure_http is False
+    assert app.state.browser_auth.browser.cookie == "__Host-zebra_day_session"
     with _cognito_client(app) as test_client:
         response = test_client.get("/auth/login?next=/admin", follow_redirects=False)
-    assert response.status_code == 302
+    assert response.status_code == 303
+    assert "Secure" in response.headers["set-cookie"]
     assert response.headers["location"].startswith("https://example.com/oauth2/authorize")
     assert "state=" in response.headers["location"]
     assert (
@@ -645,8 +668,19 @@ def test_auth_login_redirects_to_cognito_hosted_ui(tmp_path, monkeypatch):
     )
 
 
-def test_external_broker_login_and_callback_create_session(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "mismatch",
+    [
+        {},
+        {"service": "another-service"},
+        {"return_url": "https://other.invalid/auth/lsmc/callback"},
+        {"access_purpose": "commercial_buyer"},
+    ],
+)
+def test_login_4_5_18_handoff(tmp_path, monkeypatch, mismatch):
     monkeypatch.setenv("LSMC_AUTH_BROKER_SERVICE_ID", "zebra-day")
+    monkeypatch.setenv("ZEBRA_DAY_PUBLIC_BASE_URL", "https://localhost:8118")
+    monkeypatch.setenv("LSMC_AUTH_BROKER_CALLBACK_URL", "https://localhost:8118/auth/lsmc/callback")
     monkeypatch.setenv(
         "LSMC_AUTH_BROKER_LOGIN_URL",
         "https://dev.login.lsmc.com:8916/auth/login",
@@ -666,6 +700,10 @@ def test_external_broker_login_and_callback_create_session(tmp_path, monkeypatch
 
         def json(self):
             return {
+                "service": "zebra-day",
+                "return_url": "https://localhost:8118/auth/lsmc/callback",
+                "issued_at": "2026-12-13T12:30:00Z",
+                **mismatch,
                 "user": {
                     "canonical_user_id": "usr_johnm",
                     "email": "johnm@lsmc.com",
@@ -673,7 +711,7 @@ def test_external_broker_login_and_callback_create_session(tmp_path, monkeypatch
                     "groups": ["lsmc:global-admin"],
                     "roles": [],
                     "service_entitlements": [],
-                }
+                },
             }
 
     class FakeAsyncClient:
@@ -719,7 +757,18 @@ def test_external_broker_login_and_callback_create_session(tmp_path, monkeypatch
             follow_redirects=False,
         )
         assert callback.status_code == 302
+        if mismatch:
+            assert callback.headers["location"] == "/auth/error?reason=auth_error"
+            assert client.get("/my_health").status_code == 401
+            return
         assert callback.headers["location"] == "/printers"
+        assert "Secure" in callback.headers["set-cookie"]
+        assert "HttpOnly" in callback.headers["set-cookie"]
+        replay = client.get(
+            f"/auth/lsmc/callback?code=handoff-code&state={query['state'][0]}",
+            follow_redirects=False,
+        )
+        assert replay.headers["location"] == "/auth/error?reason=state_mismatch"
 
         health = client.get("/my_health")
         assert health.status_code == 200
@@ -744,7 +793,7 @@ def test_auth_error_page_does_not_render_dashboard(tmp_path, monkeypatch):
     assert 'data-testid="auth-error-card"' in response.text
     assert "Zebra Day Dashboard" not in response.text
     assert 'data-testid="auth-error-login"' in response.text
-    assert "branch " in response.text
+    assert "ref " in response.text
     assert "tag " in response.text
 
 
@@ -844,7 +893,9 @@ def test_auth_callback_without_state_redirects_to_state_mismatch(tmp_path, monke
     assert response.headers["location"] == "/auth/error?reason=state_mismatch"
 
 
-def test_cognito_session_expired_after_restart_redirects_to_error(tmp_path, monkeypatch):
+def test_cognito_session_expired_after_signing_key_rotation_redirects_to_error(
+    tmp_path, monkeypatch
+):
     app = _make_cognito_app(
         tmp_path,
         monkeypatch,
@@ -853,12 +904,13 @@ def test_cognito_session_expired_after_restart_redirects_to_error(tmp_path, monk
     )
     with _cognito_client(app) as test_client:
         _authenticate_session(test_client)
-        new_config = replace(
-            app.state.web_session_config,
-            server_instance_id="new-server-instance",
+        binding = app.state.browser_auth
+        sessions = replace(
+            binding.browser.sessions, signing_key=b"rotated-signing-key-for-isolated-browser-test"
         )
-        app.state.web_session_config = new_config
-        app.state.__dict__["_daylily_auth_cognito_web_session_config"] = new_config
+        app.state.browser_auth = replace(
+            binding, browser=replace(binding.browser, sessions=sessions)
+        )
         response = test_client.get("/printers", follow_redirects=False)
     assert response.status_code == 302
     assert response.headers["location"] == "/auth/error?reason=session_expired"
@@ -884,7 +936,8 @@ def test_cognito_sessions_are_isolated_across_clients(tmp_path, monkeypatch):
         claims={"sub": "user", "username": "atlas-user", "cognito:groups": ["zebra-day-admin"]},
         profile_claims={"email": "admin@example.com", "name": "Admin User"},
     )
-    with _cognito_client(app) as client_a, _cognito_client(app) as client_b:
+    with _cognito_client(app) as client_a:
+        client_b = _cognito_client(app)
         _authenticate_session(client_a)
         _authenticate_session(client_b)
 
@@ -935,3 +988,50 @@ def test_admin_route_allows_admin_user(tmp_path, monkeypatch):
         response = test_client.get("/admin")
     assert response.status_code == 200
     assert 'data-testid="admin-console-title"' in response.text
+
+
+@pytest.mark.parametrize("failure,expected", [("nonce", 302), ("invalid", 302), ("offline", 503)])
+def test_failed_login_never_issues_a_session(tmp_path, monkeypatch, failure, expected):
+    from daylily_auth_cognito.errors import InvalidCredentials, Unavailable
+    from daylily_auth_cognito.runtime import CognitoVerifier
+
+    app = _make_cognito_app(
+        tmp_path,
+        monkeypatch,
+        claims={"sub": "user", "cognito:groups": ["zebra-day-admin"]},
+        profile_claims={"email": "user@example.com", "nonce": "wrong"},
+    )
+
+    def fail(*args, **kwargs):
+        raise Unavailable("outage") if failure == "offline" else InvalidCredentials("rejected")
+
+    if failure != "nonce":
+        monkeypatch.setattr(CognitoVerifier, "verify_login", fail)
+    with _cognito_client(app) as client:
+        start = client.get("/auth/login", follow_redirects=False)
+        state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
+        response = client.get(
+            "/auth/callback", params={"code": "code", "state": state}, follow_redirects=False
+        )
+        assert response.status_code == expected
+        if expected == 302:
+            assert response.headers["location"] == "/auth/error?reason=token_validation_failed"
+        assert app.state.browser_auth.browser.cookie not in client.cookies
+        assert client.get("/my_health").status_code == 401
+
+
+def test_operator_has_view_but_cannot_manage_printer(tmp_path, monkeypatch):
+    app = _make_cognito_app(
+        tmp_path,
+        monkeypatch,
+        claims={"sub": "user", "cognito:groups": ["zebra-day-operator"]},
+        profile_claims={"email": "user@example.com"},
+    )
+    with _cognito_client(app) as client:
+        _authenticate_session(client)
+        path = "/api/v1/labs/default/printers/default-printer-0001"
+        original = client.get(path)
+        assert original.status_code == 200
+        revision = original.json()["record_revision"]
+        denied = client.patch(path, json={"expected_revision": revision, "notes": "denied change"})
+        assert denied.status_code == 403

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from zebra_day import paths as xdg
 
 
@@ -19,6 +21,10 @@ def _isolate_xdg_dirs(tmp_path: Path, monkeypatch, deployment: str = "local2") -
 
 def test_config_path_is_deployment_scoped(tmp_path, monkeypatch):
     _isolate_xdg_dirs(tmp_path, monkeypatch, deployment="qa-1")
+    monkeypatch.setenv(
+        "ZEBRA_DAY_CONFIG_PATH",
+        str(tmp_path / "xdg_config" / "zebra_day" / "zebra-day-config-qa-1.yaml"),
+    )
     assert xdg.get_config_dir() == tmp_path / "xdg_config" / "zebra_day"
     assert (
         xdg.get_config_file_path()
@@ -26,12 +32,14 @@ def test_config_path_is_deployment_scoped(tmp_path, monkeypatch):
     )
 
 
-def test_deployment_code_prefers_active_conda_env_name(tmp_path, monkeypatch):
-    _isolate_xdg_dirs(tmp_path, monkeypatch, deployment="ignored")
-    monkeypatch.delenv("ZEBRA_DAY_DEPLOYMENT_CODE", raising=False)
-    monkeypatch.setenv("CONDA_DEFAULT_ENV", "ZEBRA_DAY-fuckme")
-
-    assert xdg.get_deployment_code() == "fuckme"
+def test_deployment_code_requires_explicit_selection(tmp_path, monkeypatch):
+    _isolate_xdg_dirs(tmp_path, monkeypatch, deployment="demo")
+    monkeypatch.setenv("CONDA_DEFAULT_ENV", "ZEBRA_DAY-other")
+    with pytest.raises(RuntimeError, match="conflicts with deployment"):
+        xdg.get_deployment_code()
+    monkeypatch.delenv("ZEBRA_DAY_DEPLOYMENT_CODE")
+    with pytest.raises(RuntimeError, match="ZEBRA_DAY_DEPLOYMENT_CODE"):
+        xdg.get_deployment_code()
 
 
 def test_data_state_and_cache_dirs_include_deployment(tmp_path, monkeypatch):
@@ -45,5 +53,6 @@ def test_data_state_and_cache_dirs_include_deployment(tmp_path, monkeypatch):
     )
 
 
-def test_sanitize_deployment_code_normalizes_bad_characters():
-    assert xdg.sanitize_deployment_code("prod east/1") == "prod-east-1"
+def test_sanitize_deployment_code_rejects_bad_characters():
+    with pytest.raises(RuntimeError, match="ZEBRA_DAY_DEPLOYMENT_CODE"):
+        xdg.sanitize_deployment_code("prod east/1")

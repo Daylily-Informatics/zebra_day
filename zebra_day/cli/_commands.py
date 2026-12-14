@@ -1,4 +1,4 @@
-"""Explicit cli-core-yo v2 registration helpers for zebra_day."""
+"""Explicit cli-core-yo registration helpers for zebra_day."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from cli_core_yo.spec import CommandPolicy
 
 ZEBRA_RUNTIME_TAG = "zebra-runtime"
 
-EXEMPT = CommandPolicy(runtime_guard="exempt")
-EXEMPT_JSON = CommandPolicy(supports_json=True, runtime_guard="exempt")
+EXEMPT = CommandPolicy(mutates_state=False, runtime_guard="exempt")
+EXEMPT_JSON = CommandPolicy(mutates_state=False, supports_json=True, runtime_guard="exempt")
 EXEMPT_MUTATING = CommandPolicy(mutates_state=True, runtime_guard="exempt")
 EXEMPT_MUTATING_JSON = CommandPolicy(
     mutates_state=True,
@@ -25,39 +25,58 @@ EXEMPT_MUTATING_INTERACTIVE = CommandPolicy(
     runtime_guard="exempt",
 )
 
-REQUIRED = CommandPolicy(runtime_guard="required", prereq_tags={ZEBRA_RUNTIME_TAG})
+REQUIRED = CommandPolicy(
+    mutates_state=False, runtime_guard="required", prereq_tags=frozenset({ZEBRA_RUNTIME_TAG})
+)
 REQUIRED_JSON = CommandPolicy(
+    mutates_state=False,
     supports_json=True,
     runtime_guard="required",
-    prereq_tags={ZEBRA_RUNTIME_TAG},
+    prereq_tags=frozenset({ZEBRA_RUNTIME_TAG}),
 )
 REQUIRED_MUTATING = CommandPolicy(
     mutates_state=True,
     runtime_guard="required",
-    prereq_tags={ZEBRA_RUNTIME_TAG},
+    prereq_tags=frozenset({ZEBRA_RUNTIME_TAG}),
 )
 REQUIRED_MUTATING_JSON = CommandPolicy(
     mutates_state=True,
     supports_json=True,
     runtime_guard="required",
-    prereq_tags={ZEBRA_RUNTIME_TAG},
+    prereq_tags=frozenset({ZEBRA_RUNTIME_TAG}),
 )
 REQUIRED_MUTATING_INTERACTIVE = CommandPolicy(
     mutates_state=True,
     interactive=True,
     runtime_guard="required",
-    prereq_tags={ZEBRA_RUNTIME_TAG},
+    prereq_tags=frozenset({ZEBRA_RUNTIME_TAG}),
 )
 REQUIRED_LONG_RUNNING = CommandPolicy(
+    mutates_state=False,
     long_running=True,
     runtime_guard="required",
-    prereq_tags={ZEBRA_RUNTIME_TAG},
+    prereq_tags=frozenset({ZEBRA_RUNTIME_TAG}),
 )
 REQUIRED_MUTATING_LONG_RUNNING = CommandPolicy(
     mutates_state=True,
     long_running=True,
     runtime_guard="required",
-    prereq_tags={ZEBRA_RUNTIME_TAG},
+    prereq_tags=frozenset({ZEBRA_RUNTIME_TAG}),
+)
+
+COLLECT = CommandPolicy(
+    mutates_state=True,
+    supports_json=True,
+    supports_jsonl=True,
+    long_running=True,
+    runtime_guard="required",
+    prereq_tags=frozenset({ZEBRA_RUNTIME_TAG}),
+)
+FORWARD = CommandPolicy(
+    mutates_state=True,
+    forward_args=True,
+    runtime_guard="required",
+    prereq_tags=frozenset({ZEBRA_RUNTIME_TAG}),
 )
 
 CommandDef = tuple[str, Callable[..., Any], CommandPolicy]
@@ -75,16 +94,7 @@ def register_group_commands(
     commands: Sequence[CommandDef],
 ) -> None:
     """Register one explicit command group and its command callbacks."""
-    if "/" in group_path:
-        parent = registry._resolve_parent(group_path)
-        if parent is None:
-            raise ValueError(f"Unable to create command group {group_path!r}")
-        if group_help and parent.help_text and parent.help_text != group_help:
-            raise ValueError(f"Conflicting help text for command group {group_path!r}")
-        if group_help and not parent.help_text:
-            parent.help_text = group_help
-    else:
-        registry.add_group(group_path, help_text=group_help)
+    registry.add_group(group_path, help_text=group_help)
     for name, callback, policy in commands:
         registry.add_command(
             group_path,
