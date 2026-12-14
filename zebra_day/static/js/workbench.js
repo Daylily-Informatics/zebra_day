@@ -1,7 +1,9 @@
 
 const $ = id => document.getElementById(id)
 const root = $("studio"), page = $("page")
-const esc = value => String(value ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))
+const esc = value => String(value ?? "")
+    .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
+    .replace(/"/g,"&quot;").replace(/'/g,"&#39;")
 const options = (items,active) => items.map(i=>{
     const [value,label] = Array.isArray(i) ? i : [i,i]
     return `<option value="${esc(value)}" ${String(value)===String(active)?"selected":""}>${esc(label)}</option>`
@@ -49,7 +51,16 @@ async function run(fn,button) {
 function dialog(heading,body,submit="Save") {
     const d=$("zd-dialog"),form=$("dialog-form")
     form.className="zd-stack"
-    form.innerHTML=`<h2>${esc(heading)}</h2>${body}<div class="zd-row"><span class="zd-spacer"></span><button type="button" id="dismiss">Cancel</button><button class="zd-primary" type="submit">${esc(submit)}</button></div>`
+    const h=document.createElement("h2")
+    h.textContent=heading
+    form.replaceChildren(h)
+    if(typeof body==="string")form.insertAdjacentHTML("beforeend",body)
+    else form.append(body)
+    const buttons=document.createElement("div")
+    buttons.className="zd-row"
+    buttons.innerHTML='<span class="zd-spacer"></span><button type="button" id="dismiss">Cancel</button><button class="zd-primary" type="submit"></button>'
+    buttons.lastElementChild.textContent=submit
+    form.append(buttons)
     return new Promise(resolve=>{
         $("dismiss").onclick=()=>d.close()
         let answer=null
