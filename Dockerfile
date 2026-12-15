@@ -19,7 +19,10 @@ RUN unset SETUPTOOLS_SCM_PRETEND_VERSION && uv sync --frozen --no-dev --no-insta
 
 COPY config ./config
 COPY zebra_day ./zebra_day
-RUN unset SETUPTOOLS_SCM_PRETEND_VERSION && uv sync --frozen --no-dev
+# The isolated simulator runs as 1000:1000. A private checkout can supply
+# owner-only modes. Share the installed code and assets without write access.
+RUN unset SETUPTOOLS_SCM_PRETEND_VERSION && uv sync --frozen --no-dev \
+    && chmod -R go=rX /app/.venv /app/zebra_day
 
 FROM python:${PYTHON_VERSION}-slim-bookworm AS runtime
 
@@ -34,7 +37,7 @@ RUN addgroup --system lsmc && adduser --system --ingroup lsmc --home /app lsmc
 WORKDIR /app
 COPY --from=builder --chown=lsmc:lsmc /app /app
 COPY --chown=lsmc:lsmc docker/entrypoint.sh /entrypoint.sh
-RUN chmod 0755 /entrypoint.sh
+RUN chmod 0755 /app /entrypoint.sh
 USER lsmc
 
 EXPOSE 8118

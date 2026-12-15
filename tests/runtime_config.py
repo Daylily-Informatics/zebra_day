@@ -28,9 +28,10 @@ def configured_data(root: Path, deployment: str) -> dict:
 
 
 def tapdb_target(settings, monkeypatch):
-    """Resolve an explicit TapDB 15 target and mount DAG v2 without starting a database."""
+    """Mount the TapDB 18 host bridge and DAG v2 without starting a database."""
     import shutil
 
+    from daylily_tapdb.web.bridge import TapdbHostBridgeMount
     from fastapi import FastAPI
     from fastapi.responses import HTMLResponse
 
@@ -75,6 +76,6 @@ def tapdb_target(settings, monkeypatch):
 
     monkeypatch.setattr(
         "zebra_day.web.tapdb_surfaces.create_tapdb_gui_app",
-        lambda *, config_path, host_bridge: embedded,
+        lambda *, config_path, host_bridge: TapdbHostBridgeMount(embedded, host_bridge),
     )
     return config
