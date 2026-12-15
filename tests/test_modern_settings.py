@@ -309,7 +309,9 @@ def test_deployment_chrome_requires_name_or_deployment_code():
         _resolve_deployment_chrome(name="", color="", deployment_code="", is_production=False)
 
 
-def test_repo_ships_tapdb_config_template():
+def test_repo_ships_tapdb_config_template(tmp_path):
+    from daylily_tapdb.cli.db_config import get_db_config
+
     template_path = PROJECT_ROOT / "config" / "tapdb-config-zebra-day.yaml"
     payload = yaml.safe_load(template_path.read_text(encoding="utf-8"))
 
@@ -318,17 +320,29 @@ def test_repo_ships_tapdb_config_template():
     assert payload["meta"]["client_id"] == "zebra-day"
     assert payload["meta"]["database_name"] == "zebra-day-local"
     assert payload["meta"]["owner_repo_name"] == "zebra-day"
-    assert payload["meta"]["domain_code"] == "Z"
-    assert isinstance(payload["meta"]["domain_registry_path"], str)
-    assert isinstance(payload["meta"]["prefix_registry_path"], str)
+    assert payload["target"]["domain_code"] == "Z"
     assert "environments" not in payload
     assert payload["target"]["port"] == "5544"
     assert payload["target"]["database"] == "tapdb_local"
     assert payload["target"]["schema_name"] == "tapdb_zebra_day_local"
-    assert payload["target"]["audit_log_euid_prefix"] == "ZGX"
+    etc = PROJECT_ROOT / "zebra_day" / "etc"
+    payload["meta"].update(
+        domain_registry_path=str(etc / "domain_code_registry.json"),
+        prefix_ownership_registry_path=str(etc / "prefix_ownership_registry.json"),
+    )
+    path = tmp_path / "tapdb.yaml"
+    path.write_text(yaml.safe_dump(payload))
+    path.chmod(0o600)
+    cfg = get_db_config(config_path=path)
+    assert cfg["issuance_profile"] == yaml.safe_load(
+        (etc / "meridian_simulator_profile.json").read_text()
+    )
+    assert cfg["audit_log_euid_prefix"] == "ZGX"
+    assert cfg["generic_template_euid_prefix"] == "ZTX"
+    assert cfg["generic_instance_lineage_euid_prefix"] == "ZEX"
 
 
-def test_repo_ships_single_zebra_day_template_prefix():
+def test_web_and_simulator_declare_the_same_templates_for_their_own_generic_role():
     template_pack = yaml.safe_load(
         (PROJECT_ROOT / "config" / "tapdb_templates" / "zebra_day" / "templates.json").read_text(
             encoding="utf-8"
@@ -338,3 +352,9 @@ def test_repo_ships_single_zebra_day_template_prefix():
     categories = {template["category"] for template in template_pack["templates"]}
     assert prefixes == {"ZGX"}
     assert categories == {"fleet", "labels", "printing"}
+    day = (
+        PROJECT_ROOT / "zebra_day" / "etc" / "tapdb_day_templates" / "zebra_day" / "templates.json"
+    )
+    assert yaml.safe_load(day.read_text())["templates"] == [
+        dict(row, instance_prefix="ZG") for row in template_pack["templates"]
+    ]

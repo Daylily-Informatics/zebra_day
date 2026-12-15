@@ -159,12 +159,28 @@ def db_passthrough(
 
 
 def prepare_templates() -> None:
-    """Seed core and Zebra Day templates through TapDB's operator connection."""
+    """Insert missing templates for the configured issuance site, retaining existing rows."""
+    from daylily_tapdb.cli.db_config import get_db_config
+
     settings = ZebraDaySettings.from_context()
-    pack = Path(__file__).resolve().parents[1] / "etc" / "tapdb_templates"
+    cfg = get_db_config(
+        config_path=settings.tapdb_config_path,
+        client_id=settings.tapdb_client_id,
+        database_name=settings.tapdb_database_name,
+    )
+    site = cfg["issuance_profile"].get("site")
+    packs = {"M": "tapdb_day_templates", "Z": "tapdb_templates"}
+    if site not in packs or site != settings.tapdb_domain_code or site != cfg["domain_code"]:
+        raise ValueError("Zebra Day template preparation requires the matching M or Z site")
+    if cfg["owner_repo_name"] != settings.tapdb_owner_repo_name:
+        raise ValueError("Zebra Day TapDB target owner does not match service settings")
+    pack = Path(__file__).resolve().parents[1] / "etc" / packs[site]
     if not (pack / "zebra_day" / "templates.json").is_file():
         raise FileNotFoundError(f"Zebra Day TapDB template pack is missing: {pack}")
-    _run_tapdb(settings, ["db", "data", "seed", "--config", str(pack), "--include-workflow"])
+    _run_tapdb(
+        settings,
+        ["db", "data", "seed", "--config", str(pack), "--include-workflow", "--skip-existing"],
+    )
 
 
 def pg_passthrough(

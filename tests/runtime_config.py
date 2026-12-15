@@ -1,5 +1,6 @@
 """Explicit file selections for isolated Zebra settings and CLI fixtures."""
 
+import json
 from pathlib import Path
 
 import yaml
@@ -43,7 +44,11 @@ def tapdb_target(settings, monkeypatch):
     config = {
         "meta": {
             "config_version": 4,
-            "issuance_profile": {"version": 1, "mode": "canonical"},
+            "issuance_profile": json.loads((etc / "meridian_simulator_profile.json").read_text()),
+            "governance_authorization": {
+                "deployment_environment": "test",
+                "reserved_for": "Meridian Registry",
+            },
             "client_id": settings.tapdb_client_id,
             "database_name": settings.tapdb_database_name,
             "owner_repo_name": settings.tapdb_owner_repo_name,
