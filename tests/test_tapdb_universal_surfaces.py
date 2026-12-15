@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 import pytest
 import yaml
 from fastapi.testclient import TestClient
@@ -68,13 +70,36 @@ def test_configured_app_mounts_tapdb_web_and_root_dag(monkeypatch, tmp_path) -> 
     assert app.state.tapdb_universal_configured is True
 
     with TestClient(app) as client:
-        tapdb = client.get("/tapdb/")
+        tapdb = client.get("/tapdb/", follow_redirects=False)
         manifest = client.get("/api/dag/manifest")
 
-    assert tapdb.status_code == 200
-    assert "Zebra Day TapDB" in tapdb.text
+    assert tapdb.status_code == 302
+    assert tapdb.headers["location"] == "/login?next=/tapdb/"
     assert manifest.status_code == 200
     assert manifest.json()["service_id"] == "zebra-day"
+
+
+def test_host_bridge_keeps_auth_while_inner_gui_runs_its_lifespan(monkeypatch, tmp_path):
+    app = _configured_app(monkeypatch, tmp_path)
+    gui = app.state.tapdb_gui.app
+    events = []
+
+    @asynccontextmanager
+    async def gui_lifespan(application):
+        assert application is gui
+        events.append("startup")
+        try:
+            yield
+        finally:
+            events.append("shutdown")
+
+    monkeypatch.setattr(gui.router, "lifespan_context", gui_lifespan)
+    with TestClient(app) as client:
+        assert events == ["startup"]
+        response = client.get("/tapdb/api/dag/manifest")
+        assert response.status_code == 401
+        assert response.json()["detail"] == "host_session_required"
+    assert events == ["startup", "shutdown"]
 
 
 def test_anonymous_mode_cannot_supply_embedded_tapdb_write_identity():

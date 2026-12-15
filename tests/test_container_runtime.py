@@ -17,6 +17,8 @@ def test_docker_runtime_files_use_foreground_uv_and_no_legacy_runtime() -> None:
     assert "uv sync --frozen --no-dev --no-install-project" in dockerfile
     assert "COPY config ./config" in dockerfile
     assert "uv sync --frozen --no-dev" in dockerfile
+    assert "chmod -R go=rX /app/.venv /app/zebra_day" in dockerfile
+    assert "chmod 0755 /app /entrypoint.sh" in dockerfile
     assert "USER lsmc" in dockerfile
     assert 'python", "-m", "zebra_day.container_entry' in dockerfile
     assert ":latest" not in dockerfile

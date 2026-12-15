@@ -128,7 +128,8 @@ def create_app(
 
     @asynccontextmanager
     async def _lifespan(app: FastAPI):
-        embedded = app.state.tapdb_gui
+        # The host-session bridge gates HTTP. Its inner FastAPI app owns the lifespan.
+        embedded = app.state.tapdb_gui.app
         async with embedded.router.lifespan_context(embedded):
             service = ZebraDayClient(resolved_settings) if client is None else client
             app.state.zebra_day = service
