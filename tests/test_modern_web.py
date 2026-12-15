@@ -157,6 +157,8 @@ def test_runtime_route_inventory_covers_top_level_routes_and_mount_boundaries(
     base_app = create_app(auth="none", client=_seed_client(tmp_path, monkeypatch))
     base_routes, base_mounts = _runtime_inventory(base_app)
     expected_base_routes = {
+        ("GET", "/api/dag/combined/v1/capabilities"),
+        ("POST", "/api/dag/combined/v1/search"),
         ("GET", "/api/dag/manifest"),
         ("GET", "/api/dag/v2/data"),
         ("GET", "/api/dag/v2/object/{euid}"),
