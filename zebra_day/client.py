@@ -294,6 +294,8 @@ class TapDBFleetRepository(RecoveryRepository):
         self._connection.close()
 
     def _build_connection(self):
+        from daylily_tapdb.performance import runtime_options
+
         tapdb_mod = _tapdb_import("daylily_tapdb")
         db_config_mod = _tapdb_import("daylily_tapdb.cli.db_config")
         cfg = db_config_mod.get_db_config(
@@ -333,6 +335,8 @@ class TapDBFleetRepository(RecoveryRepository):
             db_pass=cfg["password"],
             db_name=cfg["database"],
             schema_name=cfg["schema_name"],
+            pool_size=4,
+            max_overflow=0,
             echo_sql=False,
             engine_type=connection_engine_type,
             region=region,
@@ -348,6 +352,7 @@ class TapDBFleetRepository(RecoveryRepository):
             tenant_id=str(cfg["tenant_id"] or "") or None,
             additional_tenant_ids=tuple(cfg["additional_tenant_ids"]),
             allow_global_rows=cfg["allow_global_claims"],
+            **runtime_options(cfg),
         )
 
     @contextmanager

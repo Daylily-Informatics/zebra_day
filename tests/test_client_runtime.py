@@ -402,6 +402,8 @@ def test_tapdb_fleet_repository_uses_explicit_compose_target(monkeypatch, tmp_pa
 
 
 def test_tapdb_fleet_repository_passes_explicit_aurora_auth_fields(monkeypatch, tmp_path):
+    from daylily_tapdb import ExecutionConfig
+
     _set_xdg(monkeypatch, tmp_path)
     config_path = Path(tmp_path / "config" / "zebra-day-config-local.yaml")
     tapdb_config_path = tmp_path / "tapdb" / "tapdb-config.yaml"
@@ -437,6 +439,7 @@ def test_tapdb_fleet_repository_passes_explicit_aurora_auth_fields(monkeypatch, 
                 get_db_config=lambda **_kwargs: {
                     **_target_details(settings),
                     "engine_type": "aurora",
+                    "execution": {"processes": 1, "workers": 4, "total_pool_size": 4},
                     "host": "db.example.com",
                     "hostaddr": "10.0.1.23",
                     "port": "5432",
@@ -460,6 +463,8 @@ def test_tapdb_fleet_repository_passes_explicit_aurora_auth_fields(monkeypatch, 
     assert captured["db_hostname"] == "db.example.com:5432"
     assert captured["db_hostaddr"] == "10.0.1.23"
     assert captured["engine_type"] == "aurora"
+    assert captured["execution"] == ExecutionConfig(processes=1, workers=4, total_pool_size=4)
+    assert (captured["pool_size"], captured["max_overflow"]) == (4, 0)
     assert captured["region"] == "us-east-1"
     assert captured["iam_auth"] is False
     assert captured["secret_arn"] is None
