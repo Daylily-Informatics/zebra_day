@@ -3,10 +3,24 @@ meta:
   client_id: zebra-day
   database_name: zebra-day-local
   owner_repo_name: zebra-day
-  domain_code: Z
+  issuance_profile:
+    version: 2
+    mode: canonical
+    spec_version: "2.0.0"
+    site: Z
+    registry_revision: zebra-day-isolated-fixture-1
+    role_prefixes:
+      generic: ZGX
+      template: ZTX
+      lineage: ZEX
+      instances: {}
+  governance_authorization:
+    deployment_environment: test
+    reserved_for: Meridian Registry
   domain_registry_path: /absolute/path/to/domain_code_registry.json
-  prefix_registry_path: /absolute/path/to/prefix_ownership_registry.json
+  prefix_ownership_registry_path: /absolute/path/to/prefix_ownership_registry.json
 target:
+  domain_code: Z
   engine_type: local
   host: localhost
   port: '5544'
@@ -19,7 +33,6 @@ target:
   tenant_id: null
   additional_tenant_ids: []
   allow_global_claims: false
-  audit_log_euid_prefix: ZGX
 safety:
   safety_tier: local
   destructive_operations: confirm_required

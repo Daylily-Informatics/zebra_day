@@ -25,6 +25,30 @@ login. Keep its nonproduction configuration isolated from the live fleet
 and connect the two roles through their private Unix socket. Switching the
 viewer alone requires no printer operations.
 
+### Meridian 2 issuance
+
+Select the approved version 2 canonical profile in `meta.issuance_profile` for
+new allocations. Both profiles use specification `2.0.0` and issuer `zebra-day`.
+
+| Role | Site | Generic / template / lineage | Registry revision |
+| --- | --- | --- | --- |
+| DAY web | M | ZG / ZX / ZE | `71913c923a378ec1c758908c1660b47d67429632` |
+| Isolated simulator | Z | ZGX / ZTX / ZEX | `zebra-day-isolated-fixture-1` |
+
+Use `/app/zebra_day/etc/meridian_day_profile.json` with DAY’s approved registry
+paths and production authorization for LSMC. The isolated simulator uses
+`/app/zebra_day/etc/meridian_simulator_profile.json`,
+`/app/zebra_day/etc/domain_code_registry.json` and
+`/app/zebra_day/etc/prefix_ownership_registry.json`. Its
+`meta.governance_authorization` sets `deployment_environment` to `test` and
+`reserved_for` to `Meridian Registry`. These local files contain only Z.
+
+After the database owner completes the TapDB issuance transition,
+`zday tapdb prepare-templates` requests `--skip-existing`. New DAY template
+definitions declare ZG and new simulator definitions declare ZGX. Stored
+template roots, issued identifiers, printer P2 values and receipts retain
+their original bindings.
+
 Set these fields in the service's explicit TapDB v4 configuration while preserving
 the other fields in each section.
 
@@ -88,13 +112,14 @@ Use `zday tapdb init-local` once to create a new local TapDB configuration. The 
 ```bash
 zday --attribution "$ACTOR_FILE" tapdb init-local \
   --issuance-profile-json "$ISSUANCE_PROFILE" \
+  --governance-authorization-json "$GOVERNANCE_AUTHORIZATION" \
   --runtime-user "$RUNTIME_USER" --operator-user "$OPERATOR_USER" \
   --tenant-id "$TENANT_ID" --no-allow-global-claims
 zday --attribution "$ACTOR_FILE" tapdb bootstrap local --no-gui
 zday --attribution "$ACTOR_FILE" tapdb prepare-templates
 ```
 
-Use the operator's real values for the variables above. `ACTOR_FILE` names an absolute path to the attribution file and `ISSUANCE_PROFILE` contains the approved JSON object. Provision a simulator independently. Keep its database and credentials separate from the live fleet.
+Use the operator's real values for the variables above. `ACTOR_FILE` names an absolute path to the attribution file. `ISSUANCE_PROFILE` and `GOVERNANCE_AUTHORIZATION` contain the approved JSON objects. Provision a simulator independently. Keep its database and credentials separate from the live fleet.
 
 ## Existing integrations
 

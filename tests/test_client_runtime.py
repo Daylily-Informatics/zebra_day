@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -504,16 +505,55 @@ def test_packaged_registry_fixtures_match_zebra_prefix_ownership():
         (fixture_dir / "prefix_ownership_registry.json").read_text(encoding="utf-8")
     )
 
-    assert set(domain_registry["domains"]) == {"Z"}
-    assert set(prefix_registry["ownership"]) == {"Z"}
-    assert set(prefix_registry["ownership"]["Z"]) == {"ZGX"}
-    assert prefix_registry["ownership"]["Z"]["ZGX"]["issuer_app_code"] == "zebra-day"
+    assert domain_registry["domains"] == {
+        "Z": {"status": "reserved", "reserved_for": "Meridian Registry"}
+    }
+    assert prefix_registry["version"] == "1"
+    assert prefix_registry["ownership"] == {
+        "Z": {role: {"issuer_app_code": "zebra-day"} for role in ("ZGX", "ZTX", "ZEX")}
+    }
 
 
-def test_seed_templates_delegates_registry_and_attribution_to_tapdb(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("profile_name", "site", "roles", "revision"),
+    [
+        ("day", "M", ("ZG", "ZX", "ZE"), "71913c923a378ec1c758908c1660b47d67429632"),
+        ("simulator", "Z", ("ZGX", "ZTX", "ZEX"), "zebra-day-isolated-fixture-1"),
+    ],
+)
+def test_seed_templates_delegates_registry_and_attribution_to_tapdb(
+    monkeypatch, tmp_path, profile_name, site, roles, revision
+):
+    from daylily_tapdb.issuance import IssuanceProfile
+
     from zebra_day.cli import tapdb
 
     _set_xdg(monkeypatch, tmp_path)
+    etc = Path(__file__).resolve().parents[1] / "zebra_day" / "etc"
+    profile = IssuanceProfile.from_mapping(
+        json.loads((etc / f"meridian_{profile_name}_profile.json").read_text())
+    )
+    assert profile.version == 2 and profile.mode == "canonical"
+    assert profile.spec_version == "2.0.0" and profile.site == site
+    assert profile.registry_revision == revision
+    assert profile.to_dict()["role_prefixes"] == {
+        "generic": roles[0],
+        "template": roles[1],
+        "lineage": roles[2],
+        "instances": {},
+    }
+    path = Path(os.environ["ZEBRA_DAY_CONFIG_PATH"])
+    payload = yaml.safe_load(path.read_text())
+    payload["tapdb"]["domain_code"] = site
+    path.write_text(yaml.safe_dump(payload))
+    monkeypatch.setattr(
+        "daylily_tapdb.cli.db_config.get_db_config",
+        lambda **kwargs: {
+            "issuance_profile": profile.to_dict(),
+            "domain_code": site,
+            "owner_repo_name": "zebra-day",
+        },
+    )
     settings = ZebraDaySettings.from_context()
     calls = []
     attribution = str(tmp_path / "actor.json")
@@ -541,11 +581,34 @@ def test_seed_templates_delegates_registry_and_attribution_to_tapdb(monkeypatch,
     ]
     assert command[9:13] == ["db", "data", "seed", "--config"]
     pack = Path(command[13]) / "zebra_day" / "templates.json"
-    assert json.loads(pack.read_text())
-    assert command[14:] == ["--include-workflow"]
+    assert {row["instance_prefix"] for row in json.loads(pack.read_text())["templates"]} == {
+        roles[0]
+    }
+    assert command[14:] == ["--include-workflow", "--skip-existing"]
     assert env["TAPDB_PREFIX_REGISTRY_PATH"] == str(settings.tapdb_prefix_ownership_registry_path)
     assert env["TAPDB_OWNER_REPO"] == settings.tapdb_owner_repo_name
     assert env["TAPDB_DOMAIN_CODE"] == settings.tapdb_domain_code
+
+
+@pytest.mark.parametrize(
+    ("site", "domain", "owner"),
+    [("M", "M", "zebra-day"), ("Z", "M", "zebra-day"), ("Z", "Z", "other-app")],
+)
+def test_seed_templates_rejects_crossed_targets(monkeypatch, tmp_path, site, domain, owner):
+    from zebra_day.cli import tapdb
+
+    _set_xdg(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        "daylily_tapdb.cli.db_config.get_db_config",
+        lambda **kwargs: {
+            "issuance_profile": {"site": site},
+            "domain_code": domain,
+            "owner_repo_name": owner,
+        },
+    )
+    monkeypatch.setattr(tapdb, "_run_tapdb", lambda *args: pytest.fail("Unexpected seed"))
+    with pytest.raises(ValueError, match="matching M or Z site|owner does not match"):
+        tapdb.prepare_templates()
 
 
 def test_template_lookup_uses_explicit_domain_code(monkeypatch, tmp_path):
