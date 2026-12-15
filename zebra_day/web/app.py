@@ -22,8 +22,9 @@ from starlette.concurrency import run_in_threadpool
 
 from zebra_day import __version__
 from zebra_day.client import ZebraDayClient
+from zebra_day.documentation import DOCUMENTATION_PATH, documentation
 from zebra_day.logging_config import get_logger
-from zebra_day.observability import ZebraDayObservability
+from zebra_day.observability import SERVICE_NAME, ZebraDayObservability
 from zebra_day.settings import ZebraDaySettings
 from zebra_day.web.auth import (
     CognitoAuthMiddleware,
@@ -46,6 +47,7 @@ _TEMPLATES_PATH = _PKG_PATH / "templates"
 _STRUCTURED_PATHS = {
     "/health",
     "/obs_services",
+    DOCUMENTATION_PATH,
     "/api_health",
     "/endpoint_health",
     "/db_health",
@@ -288,7 +290,17 @@ def create_app(
             manifest = fragment["dag_v2"]
             payload["endpoints"] = [
                 *list(payload.get("endpoints") or []),
-                *list(manifest["endpoints"]),
+                # Top-level v3 discovery includes the entry's authentication mode.
+                # Keep the native TapDB v2 manifest unchanged.
+                *[
+                    {
+                        **entry,
+                        "auth": "none"
+                        if resolved_settings.auth_mode == "none"
+                        else "session_or_bearer",
+                    }
+                    for entry in manifest["endpoints"]
+                ],
             ]
             for key in ("extensions", "capabilities", "external_ref_models"):
                 existing = list(payload.get(key) or [])
@@ -345,6 +357,11 @@ def create_app(
         )
 
     if resolved_settings.auth_mode != "none":
+
+        @app.get(DOCUMENTATION_PATH)
+        def obs_documentation() -> dict[str, Any]:
+            """Return the packaged guides and glossary shared with Kahlo."""
+            return documentation(SERVICE_NAME)
 
         @app.get("/my_health")
         async def my_health(request: Request):

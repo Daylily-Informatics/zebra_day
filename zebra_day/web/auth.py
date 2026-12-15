@@ -35,6 +35,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import RedirectResponse, Response
 
 from zebra_day.client import attribution_scope
+from zebra_day.documentation import DOCUMENTATION_PATH
 from zebra_day.logging_config import get_logger
 from zebra_day.origins import login_origin
 from zebra_day.rbac import parse_groups, roles_from_groups
@@ -68,6 +69,7 @@ AUTH_PATHS = [
 STRUCTURED_PATHS = {
     "/health",
     "/obs_services",
+    DOCUMENTATION_PATH,
     "/api_health",
     "/endpoint_health",
     "/db_health",
@@ -613,6 +615,7 @@ class CognitoAuthMiddleware(BaseHTTPMiddleware):
             if request.method != "GET" or request.url.path not in {
                 "/health",
                 "/obs_services",
+                DOCUMENTATION_PATH,
                 "/api_health",
                 "/endpoint_health",
                 "/db_health",

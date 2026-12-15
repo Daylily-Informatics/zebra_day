@@ -121,6 +121,25 @@ The collector is a separately operated foreground process. With an authorized CL
 
 Use an independent random bearer token for Kahlo. Supply its SHA-256 hex digest as `ZEBRA_FLEET_OBSERVER_SHA256` to Zebra Day and the token through Kahlo's approved observability credential. Grant `observe` only to the intended lab scopes. The v1 printer collection is under `checks.printer_fleet` on authenticated health. Public probes contain no fleet records. Configure Kahlo's viewer grants independently. No dashboard view initiates printer reads or external notifications.
 
+## Documentation in Kahlo
+
+Kahlo reads the packaged [label preview guide](label_preview.md),
+[print receipt guide](print_receipts.md) and Zebra Day glossary from the
+authenticated `GET /obs_documentation` endpoint. The provider publishes
+only the entries listed in `zebra_day.documentation`. No printer records,
+addresses, job data, label contents or deployment settings are included.
+
+Authenticated deployments advertise this endpoint in `GET /obs_services`
+with `kind` set to `documentation`, `auth` set to `bearer_token`
+and contract `dayhoff.documentation.v1`. Use the existing fleet observer
+credential for Kahlo. The service identifier is `zebra-day`. The version
+comes from the installed package. Each document has an ID, title, summary
+and Markdown body. Each glossary entry has an ID, term and definition.
+
+The endpoint is absent when authentication is disabled. Zebra Day does
+not contact Kahlo to serve this content. Adding a packaged guide to the
+publication list makes it available to every authorized observer.
+
 ## Rollback
 
 Keep the former tag, deployment YAML and original named templates available. Pause the optional collector and close simulator sessions before withdrawing the new application. Route back to the former tagged image and corresponding settings if required. Retain TapDB history and never replay pending or uncertain print or configuration requests during a rollback.

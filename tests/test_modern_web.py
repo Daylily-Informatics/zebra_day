@@ -264,7 +264,10 @@ def test_runtime_route_inventory_covers_top_level_routes_and_mount_boundaries(
     )
     cognito_routes, cognito_mounts = _runtime_inventory(cognito_app)
 
-    assert cognito_routes == expected_base_routes | {("GET", "/my_health")}
+    assert cognito_routes == expected_base_routes | {
+        ("GET", "/my_health"),
+        ("GET", "/obs_documentation"),
+    }
     assert cognito_mounts == expected_mounts
 
 

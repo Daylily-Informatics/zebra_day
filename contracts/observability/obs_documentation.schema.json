@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Dayhoff documentation provider v1",
+  "description": "The response from GET /obs_documentation for one service release. The provider and Kahlo also enforce safe text and unique IDs within each collection.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract_version", "service", "version", "documents", "glossary"],
+  "properties": {
+    "contract_version": { "type": "string", "const": "dayhoff.documentation.v1" },
+    "service": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$" },
+    "version": { "type": "string", "pattern": "^[0-9][a-zA-Z0-9.+_-]*$" },
+    "documents": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/Document" }
+    },
+    "glossary": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/Term" }
+    }
+  },
+  "$defs": {
+    "Document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "summary", "body"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+        "title": { "type": "string", "minLength": 1, "pattern": "\\S" },
+        "summary": { "type": "string", "minLength": 1, "pattern": "\\S" },
+        "body": { "type": "string", "minLength": 1, "pattern": "\\S" }
+      }
+    },
+    "Term": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "term", "definition"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+        "term": { "type": "string", "minLength": 1, "pattern": "\\S" },
+        "definition": { "type": "string", "minLength": 1, "pattern": "\\S" }
+      }
+    }
+  }
+}

@@ -11,7 +11,7 @@ Zebra Day 11 requires Python 3.12 or later. Install the release as a unit. Admin
 | `cli-core-yo==3.0.3` | Command registration, configuration selection and child argument forwarding |
 | `meridian-euid==2.0.2` | Identifier library shared with TapDB. The Meridian 2 wire specification remains 2.0.0. |
 | `daylily-auth-cognito[web,cli]==4.0.0` | Browser sign-in, daycog configuration and CLI administration. The CLI extra requires CLI Core 3.0.3. |
-| `daylily-tapdb==15.0.2` | Fleet records, issuance profiles, lineage and receipts |
+| `daylily-tapdb==15.0.2.1` | Fleet records, issuance profiles, lineage and receipts |
 
 Upgrading the Meridian package leaves saved identifiers and printer P2 values unchanged. TapDB continues to own issuance. The [Cognito 4 migration guide](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.0.0/MIGRATING_TO_4_0_0.md) requires a fresh sign-in when leaving the 2.x browser session format.
 
