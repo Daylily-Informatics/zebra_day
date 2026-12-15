@@ -19,8 +19,11 @@ Upgrading the Meridian package leaves saved identifiers and printer P2 values un
 
 Move the existing fleet database with its owner and tenant policy before selecting
 the new target. Keep the same registered printers, print receipts, issuance profile
-and observation grants. The web service and simulation worker must use the same
-approved database. Switching the viewer alone requires no printer operations.
+and observation grants. Give the web service and simulation worker **separate
+databases and separate logins**. The worker rejects a shared database or
+login. Keep its nonproduction configuration isolated from the live fleet
+and connect the two roles through their private Unix socket. Switching the
+viewer alone requires no printer operations.
 
 Set these fields in the service's explicit TapDB v4 configuration while preserving
 the other fields in each section.
@@ -72,9 +75,9 @@ zday info
 
 `ZEBRA_SOURCE` and `SERVICE_YAML` are absolute paths supplied by the deployment owner. The GUI administrator and CLI operator can compare the installed package, build tag and commit, configured port, TapDB namespace, schema, authentication mode and installed dependency versions. The build tag is supplied at build or deployment time. Package pins describe the application’s declared requirements.
 
-## TapDB 15 ownership and upgrade
+## TapDB ownership and upgrade
 
-A package upgrade leaves the database, assignment registry and printer identifiers alone. Existing installations use the [TapDB 15 operator procedure](https://github.com/Daylily-Informatics/daylily-tapdb/blob/15.0.2/docs/upgrading-to-15.md) under their own migration approvals. Keep the original tenant policy, historical identifiers and issuance profile. An issuance transition needs its own TapDB review and receipt. Pass the exact printer EUID as issued, including when a device reports it in P2. Neither a site prefix nor a printer address grants access.
+A package upgrade leaves the database, assignment registry and printer identifiers alone. Migrate each existing database separately through its approved TapDB operator. Keep the original tenant policy, historical identifiers and issuance profile. An issuance transition needs its own TapDB review and receipt. Pass the exact printer EUID as issued, including when a device reports it in P2. Neither a site prefix nor a printer address grants access.
 
 For an existing target, point the Zebra YAML at the operator-provided TapDB configuration. The runtime uses the selected credential policy, CA file and database signing port for Aurora. The web process releases its fleet and embedded TapDB connections on shutdown.
 
