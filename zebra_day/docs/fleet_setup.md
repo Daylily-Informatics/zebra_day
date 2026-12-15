@@ -17,7 +17,7 @@ flowchart LR
 
 ## Provision the registry and scope
 
-Follow [TapDB 15 ownership and upgrade](upgrade_11.md#tapdb-15-ownership-and-upgrade) first. Use the installed `zday tapdb prepare-templates` operation for each dedicated database with its own approved configuration and attribution. The package's fleet records require the matching TapDB template pack. Keep the existing domain, tenant controls and issuance registry. Load the same pack in the simulation deployment. No application startup action creates, resets or deletes databases.
+Follow [TapDB ownership and upgrade](upgrade_11.md#tapdb-ownership-and-upgrade) first. Use the installed `zday tapdb prepare-templates` operation for each dedicated database with its own approved configuration and attribution. The package's fleet records require the matching TapDB template pack. Keep the existing domain, tenant controls and issuance registry. Load the same pack in the simulation deployment. No application startup action creates, resets or deletes databases.
 
 Add a `fleet` section to the service YAML used by the web service, CLI and collector. The following is illustrative. Use actual organization and site identifiers, authorized addresses and stable identity claims supplied by the deployment owner.
 
@@ -120,6 +120,25 @@ The website reads stored observations. Use **Fleet → Details → Monitoring in
 The collector is a separately operated foreground process. With an authorized CLI attribution file, `zday printer collect` makes one pass. The optional `--wake-seconds` argument repeats that pass at the configured cadence. For one machine-readable pass use the root option `--json`. For a recurring stream use `--jsonl`, which writes one JSON object per pass. The cadence determines the time resolution of scheduled readings and queued work. Rate-limited requests remain visible while waiting. A stopped collector cannot serve queued work. An operator can request another reading once eligible. Ordinary printing keeps its own pre-dispatch observations.
 
 Use an independent random bearer token for Kahlo. Supply its SHA-256 hex digest as `ZEBRA_FLEET_OBSERVER_SHA256` to Zebra Day and the token through Kahlo's approved observability credential. Grant `observe` only to the intended lab scopes. The v1 printer collection is under `checks.printer_fleet` on authenticated health. Public probes contain no fleet records. Configure Kahlo's viewer grants independently. No dashboard view initiates printer reads or external notifications.
+
+## Documentation in Kahlo
+
+Kahlo reads the packaged [label preview guide](label_preview.md),
+[print receipt guide](print_receipts.md) and Zebra Day glossary from the
+authenticated `GET /obs_documentation` endpoint. The provider publishes
+only the entries listed in `zebra_day.documentation`. No printer records,
+addresses, job data, label contents or deployment settings are included.
+
+Authenticated deployments advertise this endpoint in `GET /obs_services`
+with `kind` set to `documentation`, `auth` set to `bearer_token`
+and contract `dayhoff.documentation.v1`. Use the existing fleet observer
+credential for Kahlo. The service identifier is `zebra-day`. The version
+comes from the installed package. Each document has an ID, title, summary
+and Markdown body. Each glossary entry has an ID, term and definition.
+
+The endpoint is absent when authentication is disabled. Zebra Day does
+not contact Kahlo to serve this content. Adding a packaged guide to the
+publication list makes it available to every authorized observer.
 
 ## Rollback
 

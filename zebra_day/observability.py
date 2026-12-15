@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import Request
 
 from zebra_day import __version__
+from zebra_day.documentation import DOCUMENTATION_CONTRACT, DOCUMENTATION_PATH
 from zebra_day.settings import ZebraDaySettings
 
 CONTRACT_VERSION = "v3"
@@ -352,6 +353,14 @@ class ZebraDayObservability:
         ]
         if auth_mode != "none":
             endpoints.append({"path": "/my_health", "auth": "authenticated_self", "kind": "self"})
+            endpoints.append(
+                {
+                    "path": DOCUMENTATION_PATH,
+                    "auth": rich_auth,
+                    "kind": "documentation",
+                    "contract_version": DOCUMENTATION_CONTRACT,
+                }
+            )
         return {
             "endpoints": endpoints,
             "extensions": ["zebra_day.observability_v1"],
@@ -381,6 +390,7 @@ class ZebraDayObservability:
             "/healthz",
             "/readyz",
             "/obs_services",
+            DOCUMENTATION_PATH,
             "/api_health",
             "/endpoint_health",
             "/db_health",

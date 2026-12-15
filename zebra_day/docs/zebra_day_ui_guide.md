@@ -2,6 +2,10 @@
 
 Choose your organization, site and lab. The selected lab determines which designs you can activate, which printers you can use and whose jobs appear in history. Change labs before entering label data. The account menu contains configuration, administration and sign-out.
 
+For a short walkthrough, see [Choose a label and review the preview](label_preview.md)
+and [Read a print receipt](print_receipts.md). Kahlo also offers these two
+guides in its documentation hub when Zebra Day is connected.
+
 ## Find a usable printer
 
 **Overview** and **Fleet** show the selected lab, the site or the organization. A shared printer counts once in each total. Filter by status or search by name, serial, ID, bench or model. Open **Details** for the last attempt, last good reading, home lab, printer identity and reported media.

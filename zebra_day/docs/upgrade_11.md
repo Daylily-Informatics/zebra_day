@@ -9,11 +9,42 @@ Zebra Day 11 requires Python 3.12 or later. Install the release as a unit. Admin
 | Package requirement | Role in Zebra Day |
 | --- | --- |
 | `cli-core-yo==3.0.3` | Command registration, configuration selection and child argument forwarding |
-| `meridian-euid==2.0.2` | Identifier library shared with TapDB. The Meridian 2 wire specification remains 2.0.0. |
+| `meridian-euid==2.1.0` | Identifier library shared with TapDB. The Meridian 2 wire specification remains 2.0.0. |
 | `daylily-auth-cognito[web,cli]==4.0.0` | Browser sign-in, daycog configuration and CLI administration. The CLI extra requires CLI Core 3.0.3. |
-| `daylily-tapdb==15.0.2` | Fleet records, issuance profiles, lineage and receipts |
+| `daylily-tapdb==18.0.1` | Fleet records, issuance profiles, lineage and receipts |
 
 Upgrading the Meridian package leaves saved identifiers and printer P2 values unchanged. TapDB continues to own issuance. The [Cognito 4 migration guide](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.0.0/MIGRATING_TO_4_0_0.md) requires a fresh sign-in when leaving the 2.x browser session format.
+
+## Select the TapDB 18.0.1 target
+
+Move the existing fleet database with its owner and tenant policy before selecting
+the new target. Keep the same registered printers, print receipts, issuance profile
+and observation grants. Give the web service and simulation worker **separate
+databases and separate logins**. The worker rejects a shared database or
+login. Keep its nonproduction configuration isolated from the live fleet
+and connect the two roles through their private Unix socket. Switching the
+viewer alone requires no printer operations.
+
+Set these fields in the service's explicit TapDB v4 configuration while preserving
+the other fields in each section.
+
+```yaml
+target:
+  execution:
+    processes: 1
+    workers: 4
+    total_pool_size: 4
+admin:
+  db_pool_size: 4
+  db_max_overflow: 0
+```
+
+The fleet repository passes the selected execution settings to TapDB and allows
+no overflow. The embedded GUI and DAG reader use the admin pool. In Graph Explorer,
+load a permitted graph and choose **Explore loaded lineage**. The viewer works
+on that snapshot. Use the original explorer for a new query or a full record.
+The existing authenticated [Kahlo publisher](fleet_setup.md#documentation-in-kahlo)
+serves packaged text without reading printer state or submitting a job.
 
 ## Configure browser sign-in
 
@@ -44,9 +75,9 @@ zday info
 
 `ZEBRA_SOURCE` and `SERVICE_YAML` are absolute paths supplied by the deployment owner. The GUI administrator and CLI operator can compare the installed package, build tag and commit, configured port, TapDB namespace, schema, authentication mode and installed dependency versions. The build tag is supplied at build or deployment time. Package pins describe the application’s declared requirements.
 
-## TapDB 15 ownership and upgrade
+## TapDB ownership and upgrade
 
-A package upgrade leaves the database, assignment registry and printer identifiers alone. Existing installations use the [TapDB 15 operator procedure](https://github.com/Daylily-Informatics/daylily-tapdb/blob/15.0.2/docs/upgrading-to-15.md) under their own migration approvals. Keep the original tenant policy, historical identifiers and issuance profile. An issuance transition needs its own TapDB review and receipt. Pass the exact printer EUID as issued, including when a device reports it in P2. Neither a site prefix nor a printer address grants access.
+A package upgrade leaves the database, assignment registry and printer identifiers alone. Migrate each existing database separately through its approved TapDB operator. Keep the original tenant policy, historical identifiers and issuance profile. An issuance transition needs its own TapDB review and receipt. Pass the exact printer EUID as issued, including when a device reports it in P2. Neither a site prefix nor a printer address grants access.
 
 For an existing target, point the Zebra YAML at the operator-provided TapDB configuration. The runtime uses the selected credential policy, CA file and database signing port for Aurora. The web process releases its fleet and embedded TapDB connections on shutdown.
 
