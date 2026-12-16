@@ -224,7 +224,7 @@ def _profile(user: dict[str, Any], issuer: str, *, until: int | None = None) -> 
 
 
 PROFILE_FIELDS = frozenset({"email", "name", "roles", "cognito_groups"})
-BROKER_FIELDS = PROFILE_FIELDS | {"staff_child_id"}
+BROKER_FIELDS = PROFILE_FIELDS | {"staff_child_id", "browser_generation"}
 SESSION_LIFETIME = 12 * 60 * 60
 LOGIN_LIFETIME = 300
 
@@ -367,10 +367,23 @@ def _broker_binding(
         auth.browser.cookie + "." + digest,
         URLSafeTimedSerializer(
             settings.session_secret_key,
-            salt="zebra-broker-v4:" + auth.scope + digest,
+            salt="zebra-broker-v5:" + auth.scope + digest,
             signer_kwargs={"digest_method": hashlib.sha256},
         ),
     )
+
+
+def _generation(request: Request, auth: BrowserAuth) -> str | None:
+    # Simultaneous first attempts share the absent value. Only logout writes
+    # this cookie, so an in-flight callback cannot undo a later sign-out.
+    return request.cookies.get(auth.browser.cookie + ".generation")
+
+
+def _bound_record(request: Request, auth: BrowserAuth) -> Session:
+    record = auth.browser.current(request)
+    if auth.login is None and record.context["browser_generation"] != _generation(request, auth):
+        raise InvalidCredentials("Sign-in predates Zebra Day sign-out")
+    return record
 
 
 def start_external_broker_login(
@@ -394,7 +407,7 @@ def start_external_broker_login(
     )
     response.set_cookie(
         name,
-        signer.dumps(next_path),
+        signer.dumps([next_path, _generation(request, auth)]),
         max_age=LOGIN_LIFETIME,
         path="/",
         secure=True,
@@ -468,9 +481,12 @@ async def complete_external_broker_callback(
         raise LoginRejected("invalid_state", "Invalid broker callback")
     name, signer = _broker_binding(auth, settings, state)
     try:
-        target = local_target(signer.loads(request.cookies.get(name, ""), max_age=LOGIN_LIFETIME))
+        path, generation = signer.loads(request.cookies.get(name, ""), max_age=LOGIN_LIFETIME)
+        target = local_target(path)
     except BadData as exc:
         raise LoginRejected("invalid_state", "Broker state mismatch") from exc
+    if generation != _generation(request, auth):
+        raise LoginRejected("invalid_state", "Sign-in predates Zebra Day sign-out")
     status_code, payload = await _broker_request(settings, {"code": code})
     if status_code != 200:
         raise LoginRejected("auth_error", "Broker handoff refused")
@@ -504,7 +520,11 @@ async def complete_external_broker_callback(
             request,
             response,
             profile.subject,
-            context={**profile.context, "staff_child_id": binding["child_id"]},
+            context={
+                **profile.context,
+                "staff_child_id": binding["child_id"],
+                "browser_generation": generation,
+            },
             valid_until=profile.valid_until,
         )
     except InvalidCredentials as exc:
@@ -522,7 +542,7 @@ async def _session_user(request: Request) -> dict[str, Any] | None:
     if auth.browser.cookie not in request.cookies:
         return None
     try:
-        record = auth.browser.current(request)
+        record = _bound_record(request, auth)
     except (AccessDenied, InvalidCredentials):
         if auth.login is None:
             raise InvalidCredentials("Zebra Day session ended") from None
@@ -613,7 +633,7 @@ async def external_broker_logout(request: Request, settings: ZebraDaySettings) -
     """Only a deliberate form submission can revoke the current hosted child."""
     auth: BrowserAuth = request.app.state.browser_auth
     try:
-        record = auth.browser.current(request)
+        record = _bound_record(request, auth)
         csrf = hmac.digest(
             settings.session_secret_key.encode(),
             b"zebra-day-sign-out:" + str(record.context["staff_child_id"]).encode(),
@@ -642,6 +662,14 @@ async def external_broker_logout(request: Request, settings: ZebraDaySettings) -
         return _staff_failure(request, exc)
     response = RedirectResponse(url=auth.logout, status_code=303)
     auth.browser.logout(request, response)
+    response.set_cookie(
+        auth.browser.cookie + ".generation",
+        secrets.token_urlsafe(32),
+        max_age=SESSION_LIFETIME + LOGIN_LIFETIME,
+        secure=True,
+        httponly=True,
+        samesite="lax",
+    )
     return response
 
 

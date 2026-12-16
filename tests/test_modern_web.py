@@ -886,6 +886,25 @@ def test_hosted_sign_out_requires_current_form_and_matching_revocation_receipt(o
     assert client.get(path).headers["location"] == "/login"
 
 
+def test_sign_out_fences_both_pending_and_already_redeemed_callbacks(operator):
+    client = operator.client
+    pending = _hosted_login(client)
+    late_cookie = next(c for c in client.cookies.jar if c.name == "__Host-zebra_day_session")
+    form = client.get("/auth/logout")
+    csrf = re.search(r'name="csrf" value="([^"]+)"', form.text).group(1)
+    result = client.post(
+        "/auth/logout", headers={"Origin": "https://localhost:8118"}, data={"csrf": csrf}
+    )
+    assert result.status_code == 303
+    assert client.get(pending).headers["location"] == "/auth/error?reason=state_mismatch"
+    # Deliver an older successful callback's session cookie after logout.
+    client.cookies.jar.set_cookie(late_cookie)
+    assert client.get("/my_health").status_code == 401
+    operator.introspect.assert_called_once()
+    assert client.get(_hosted_login(client)).headers["location"] == "/printers"
+    assert client.get("/my_health").status_code == 200
+
+
 def test_auth_error_page_does_not_render_dashboard(tmp_path, monkeypatch):
     app = _make_cognito_app(
         tmp_path,
