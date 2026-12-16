@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 import pytest
 import yaml
+from daylily_auth_cognito.errors import InvalidCredentials
 from fastapi.testclient import TestClient
 
 from tests.browser_auth import configure_cognito
@@ -19,6 +20,7 @@ from tests.runtime_config import configured_data, select_config, tapdb_target
 from zebra_day import __version__
 from zebra_day.client import ZebraDayClient
 from zebra_day.settings import ZebraDaySettings
+from zebra_day.web import auth as browser_auth
 from zebra_day.web.app import create_app
 
 
@@ -878,6 +880,7 @@ def test_hosted_sign_out_requires_current_form_and_matching_revocation_receipt(o
     ]
     for _ in range(2):
         assert client.post(path, headers=headers, data={"csrf": csrf}).status_code == 503
+        assert "__Host-zebra_day_session.generation" not in client.cookies
     operator.revoke.side_effect = None
     result = client.post(path, headers=headers, data={"csrf": csrf})
     assert result.status_code == 303
@@ -903,6 +906,80 @@ def test_sign_out_fences_both_pending_and_already_redeemed_callbacks(operator):
     operator.introspect.assert_called_once()
     assert client.get(_hosted_login(client)).headers["location"] == "/printers"
     assert client.get("/my_health").status_code == 200
+
+
+def _logout_form(client):
+    page = client.get("/auth/logout")
+    return re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
+
+
+def _leave_hosted(client, csrf):
+    return client.post(
+        "/auth/logout", headers={"Origin": "https://localhost:8118"}, data={"csrf": csrf}
+    )
+
+
+@pytest.mark.parametrize("expired_locally", [False, True])
+def test_confirmed_exit_fences_earlier_attempts_even_when_already_ended(
+    operator, monkeypatch, expired_locally
+):
+    client = operator.client
+    pending = _hosted_login(client)
+    csrf = _logout_form(client)
+    if expired_locally:
+        deadline = int(csrf.partition(".")[0])
+        monkeypatch.setattr(browser_auth, "time", lambda: deadline)
+        monkeypatch.setattr(
+            browser_auth, "_bound_record", Mock(side_effect=InvalidCredentials("expired"))
+        )
+    else:
+        operator.revoke.return_value = httpx.Response(401, json={"detail": "staff_session_ended"})
+    assert _leave_hosted(client, csrf.replace(".", ".x")).status_code == 403
+    assert "__Host-zebra_day_session.generation" not in client.cookies
+    assert _leave_hosted(client, csrf).status_code == 303
+    assert "__Host-zebra_day_session.generation" in client.cookies
+    assert "__Host-zebra_day_session" not in client.cookies
+    assert client.get(pending).headers["location"] == "/auth/error?reason=state_mismatch"
+    assert operator.revoke.call_count == (0 if expired_locally else 1)
+
+
+def test_missing_session_cannot_confirm_sign_out(operator):
+    client = operator.client
+    csrf = _logout_form(client)
+    client.cookies.delete("__Host-zebra_day_session")
+    assert _leave_hosted(client, csrf).status_code == 401
+    assert "__Host-zebra_day_session.generation" not in client.cookies
+    operator.revoke.assert_not_called()
+
+
+def test_later_login_and_pending_attempt_outlive_the_previous_marker(operator, monkeypatch):
+    client = operator.client
+    name = "__Host-zebra_day_session.generation"
+    lifetime = browser_auth.SESSION_LIFETIME + browser_auth.LOGIN_LIFETIME
+    monkeypatch.setattr(browser_auth, "time", lambda: time() - lifetime + 10)
+    assert _leave_hosted(client, _logout_form(client)).status_code == 303
+    deadline = int(client.cookies[name].partition(".")[0])
+    monkeypatch.setattr(browser_auth, "time", lambda: deadline - 1)
+    assert client.get(_hosted_login(client)).headers["location"] == "/printers"
+    pending = _hosted_login(client)
+    client.cookies.delete(name)
+    monkeypatch.setattr(browser_auth, "time", lambda: deadline)
+    assert client.get("/my_health").status_code == 200
+    assert client.get(pending).headers["location"] == "/printers"
+    assert name not in client.cookies
+    assert client.get("/my_health").status_code == 200
+    late = next(c for c in client.cookies.jar if c.name == "__Host-zebra_day_session")
+    assert _leave_hosted(client, _logout_form(client)).status_code == 303
+    client.cookies.jar.set_cookie(late)
+    assert client.get("/my_health").status_code == 401
+
+
+def test_early_marker_removal_cannot_reopen_access(operator):
+    client = operator.client
+    assert _leave_hosted(client, _logout_form(client)).status_code == 303
+    assert client.get(_hosted_login(client)).headers["location"] == "/printers"
+    client.cookies.delete("__Host-zebra_day_session.generation")
+    assert client.get("/my_health").status_code == 401
 
 
 def test_auth_error_page_does_not_render_dashboard(tmp_path, monkeypatch):

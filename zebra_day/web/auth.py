@@ -13,6 +13,7 @@ import ssl
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from time import time
 from typing import Any, Literal
 from urllib.parse import quote, unquote, urlencode
 from uuid import uuid4
@@ -379,9 +380,22 @@ def _generation(request: Request, auth: BrowserAuth) -> str | None:
     return request.cookies.get(auth.browser.cookie + ".generation")
 
 
+def _generation_matches(expected: object, current: str | None) -> bool:
+    # Trust the deadline in the signed attempt or session. Never accept a
+    # different marker, even when the earlier one's deadline has passed.
+    if current is not None or expected is None:
+        return current == expected
+    if not isinstance(expected, str):
+        return False
+    match = re.fullmatch(r"([0-9]{1,12})\.[A-Za-z0-9_-]{43}", expected)
+    return match is not None and int(match.group(1)) <= time()
+
+
 def _bound_record(request: Request, auth: BrowserAuth) -> Session:
     record = auth.browser.current(request)
-    if auth.login is None and record.context["browser_generation"] != _generation(request, auth):
+    if auth.login is None and not _generation_matches(
+        record.context["browser_generation"], _generation(request, auth)
+    ):
         raise InvalidCredentials("Sign-in predates Zebra Day sign-out")
     return record
 
@@ -448,6 +462,8 @@ async def _staff_operation(
         settings, {"session": {"action": action, "child_id": child, "subject": subject}}
     )
     if status_code == 401 and receipt == {"detail": "staff_session_ended"}:
+        if action == "revoke":
+            return
         raise InvalidCredentials("Zebra Day session ended")
     if status_code == 403 and receipt == {"detail": "staff_access_denied"}:
         raise AccessDenied("Zebra Day access denied")
@@ -485,7 +501,7 @@ async def complete_external_broker_callback(
         target = local_target(path)
     except BadData as exc:
         raise LoginRejected("invalid_state", "Broker state mismatch") from exc
-    if generation != _generation(request, auth):
+    if not _generation_matches(generation, _generation(request, auth)):
         raise LoginRejected("invalid_state", "Sign-in predates Zebra Day sign-out")
     status_code, payload = await _broker_request(settings, {"code": code})
     if status_code != 200:
@@ -616,7 +632,7 @@ def _staff_failure(
     response: Response
     if isinstance(error, AccessDenied):
         response = JSONResponse({"detail": "staff_access_denied"}, status_code=403)
-    elif request.url.path == "/auth/logout":
+    elif request.method == "GET" and request.url.path == "/auth/logout":
         response = RedirectResponse("/login", status_code=303)
     elif request.method == "GET" and not _requires_json_response(request):
         destination = request.url.path
@@ -629,43 +645,64 @@ def _staff_failure(
     return response
 
 
+def _logout_token(
+    request: Request, settings: ZebraDaySettings, auth: BrowserAuth, expires_at: int
+) -> str:
+    # Bind the form to the exact cookie and verified local deadline. This lets
+    # a submitted form prove its session even if it expired after rendering.
+    body = json.dumps(
+        [auth.scope, request.cookies[auth.browser.cookie], _generation(request, auth), expires_at]
+    ).encode()
+    tag = hmac.digest(settings.session_secret_key.encode(), b"zebra-day-sign-out:" + body, "sha256")
+    return f"{expires_at}.{tag.hex()}"
+
+
 async def external_broker_logout(request: Request, settings: ZebraDaySettings) -> Response:
     """Only a deliberate form submission can revoke the current hosted child."""
     auth: BrowserAuth = request.app.state.browser_auth
+    confirmed_deadline = None
     try:
-        record = _bound_record(request, auth)
-        csrf = hmac.digest(
-            settings.session_secret_key.encode(),
-            b"zebra-day-sign-out:" + str(record.context["staff_child_id"]).encode(),
-            "sha256",
-        ).hex()
         if request.method == "GET":
+            record = _bound_record(request, auth)
             await _staff_operation(settings, record, "introspect")
             confirmation: Response = request.app.state.templates.TemplateResponse(
                 request,
                 "modern/logout.html",
-                {"csrf": csrf},
+                {"csrf": _logout_token(request, settings, auth, record.expires_at)},
                 headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"},
             )
             return confirmation
+        if not request.cookies.get(auth.browser.cookie):
+            return JSONResponse({"detail": "Current Zebra Day session required"}, status_code=401)
         submitted = (await request.form()).get("csrf")
         if (
             request.headers.get("origin") != login_origin()
             or not isinstance(submitted, str)
-            or not hmac.compare_digest(csrf.encode(), submitted.encode())
+            or not re.fullmatch(r"[0-9]{1,12}\.[0-9a-f]{64}", submitted)
         ):
             return JSONResponse(
                 {"detail": "Current Zebra Day sign-out form required"}, status_code=403
             )
+        deadline = int(submitted.partition(".")[0])
+        if not hmac.compare_digest(_logout_token(request, settings, auth, deadline), submitted):
+            return JSONResponse(
+                {"detail": "Current Zebra Day sign-out form required"}, status_code=403
+            )
+        confirmed_deadline = deadline
+        record = _bound_record(request, auth)
         await _staff_operation(settings, record, "revoke")
-    except (InvalidCredentials, AccessDenied, Unavailable) as exc:
+    except InvalidCredentials as exc:
+        if confirmed_deadline is None or confirmed_deadline > time():
+            return _staff_failure(request, exc)
+    except (AccessDenied, Unavailable) as exc:
         return _staff_failure(request, exc)
     response = RedirectResponse(url=auth.logout, status_code=303)
     auth.browser.logout(request, response)
+    lifetime = SESSION_LIFETIME + LOGIN_LIFETIME
     response.set_cookie(
         auth.browser.cookie + ".generation",
-        secrets.token_urlsafe(32),
-        max_age=SESSION_LIFETIME + LOGIN_LIFETIME,
+        f"{int(time()) + lifetime}.{secrets.token_urlsafe(32)}",
+        max_age=lifetime,
         secure=True,
         httponly=True,
         samesite="lax",
