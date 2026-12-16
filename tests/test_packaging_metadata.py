@@ -10,7 +10,7 @@ def test_pyproject_pins_release_train_dependencies() -> None:
 
     from zebra_day.web.login_contract import LOGIN_SERVICE_VERSION
 
-    assert LOGIN_SERVICE_VERSION == "4.5.18"
+    assert LOGIN_SERVICE_VERSION == "4.7.0"
     dependencies = data["project"]["dependencies"]
     assert "cli-core-yo==3.0.3" in dependencies
     assert "meridian-euid==2.1.0" in dependencies

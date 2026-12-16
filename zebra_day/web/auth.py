@@ -13,7 +13,7 @@ import ssl
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote, unquote, urlencode
 from uuid import uuid4
 
@@ -32,7 +32,7 @@ from fastapi import Request, status
 from itsdangerous import BadData, URLSafeTimedSerializer
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import RedirectResponse, Response
+from starlette.responses import JSONResponse, RedirectResponse, Response
 
 from zebra_day.client import attribution_scope
 from zebra_day.documentation import DOCUMENTATION_PATH
@@ -206,12 +206,13 @@ def _require_external_broker_runtime_settings(settings: ZebraDaySettings) -> Non
             ),
             ("LSMC_AUTH_BROKER_SERVICE_TOKEN", settings.external_broker_service_token),
             ("LSMC_AUTH_BROKER_CALLBACK_URL", settings.external_broker_callback_url),
-            ("LSMC_AUTH_BROKER_LOGOUT_URL", settings.external_broker_logout_url),
         )
         if not _clean(value)
     ]
     if missing:
         raise ValueError("Missing zebra_day external broker settings: " + ", ".join(missing))
+    if settings.external_broker_service_id != "zebra-day":
+        raise ValueError("The registered service ID must be zebra-day")
 
 
 def _profile(user: dict[str, Any], issuer: str, *, until: int | None = None) -> SessionProfile:
@@ -223,6 +224,7 @@ def _profile(user: dict[str, Any], issuer: str, *, until: int | None = None) -> 
 
 
 PROFILE_FIELDS = frozenset({"email", "name", "roles", "cognito_groups"})
+BROKER_FIELDS = PROFILE_FIELDS | {"staff_child_id"}
 SESSION_LIFETIME = 12 * 60 * 60
 LOGIN_LIFETIME = 300
 
@@ -259,7 +261,12 @@ def resolve_direct(evidence: VerifiedLogin, settings: ZebraDaySettings) -> Sessi
 
 def _authorize(record: Session, issuer: str, settings: ZebraDaySettings) -> bool:
     ctx = record.context
-    if record.identity.issuer != issuer or set(ctx) != PROFILE_FIELDS:
+    if settings.auth_mode == "external_broker":
+        if set(ctx) != BROKER_FIELDS or not ctx.get("staff_child_id") or not record.valid_until:
+            return False
+    elif set(ctx) != PROFILE_FIELDS:
+        return False
+    if record.identity.issuer != issuer:
         return False
     if _email_domain(str(ctx["email"])) not in {
         domain.lower() for domain in settings.allowed_email_domains
@@ -325,7 +332,7 @@ def setup_browser(settings: ZebraDaySettings) -> BrowserAuth | None:
             raise ValueError(
                 "The registered broker callback must match the Zebra Day HTTPS origin and /auth/lsmc/callback"
             )
-        logout = settings.external_broker_logout_url
+        logout = "/login"
     else:
         raise ValueError("Unsupported authentication mode")
     scope = json.dumps(
@@ -343,7 +350,7 @@ def setup_browser(settings: ZebraDaySettings) -> BrowserAuth | None:
     sessions = SignedCookieSessions(
         signing_key=settings.session_secret_key.encode(),
         scope=scope,
-        context_fields=PROFILE_FIELDS,
+        context_fields=BROKER_FIELDS if login is None else PROFILE_FIELDS,
         lifetime=SESSION_LIFETIME,
         absolute_lifetime=SESSION_LIFETIME,
         authorize=lambda record: _authorize(record, issuer, settings),
@@ -398,6 +405,57 @@ def start_external_broker_login(
     return response
 
 
+async def _broker_request(settings: ZebraDaySettings, body: dict[str, Any]) -> tuple[int, Any]:
+    try:
+        ca_bundle = settings.external_broker_ca_bundle
+        async with httpx.AsyncClient(
+            timeout=10.0, verify=ssl.create_default_context(cafile=ca_bundle) if ca_bundle else True
+        ) as client:
+            result = await client.post(
+                settings.external_broker_handoff_exchange_url,
+                json=body,
+                headers={
+                    "Authorization": f"Bearer {settings.external_broker_service_token}",
+                    "X-LSMC-Service-ID": settings.external_broker_service_id,
+                },
+            )
+        if result.status_code >= 500:
+            raise Unavailable("Login unavailable")
+        return result.status_code, result.json()
+    except (httpx.HTTPError, OSError, ValueError) as exc:
+        raise Unavailable("Login unavailable") from exc
+
+
+async def _staff_operation(
+    settings: ZebraDaySettings, record: Session, action: Literal["introspect", "revoke"]
+) -> None:
+    child = record.context["staff_child_id"]
+    subject = record.identity.subject
+    status_code, receipt = await _broker_request(
+        settings, {"session": {"action": action, "child_id": child, "subject": subject}}
+    )
+    if status_code == 401 and receipt == {"detail": "staff_session_ended"}:
+        raise InvalidCredentials("Zebra Day session ended")
+    if status_code == 403 and receipt == {"detail": "staff_access_denied"}:
+        raise AccessDenied("Zebra Day access denied")
+    expected: dict[str, Any]
+    if action == "revoke":
+        expected = {"child_id": child, "status": "revoked"}
+    else:
+        expected = {
+            "staff_session": {
+                "child_id": child,
+                "subject": subject,
+                "service": settings.external_broker_service_id,
+                "expires_at": record.valid_until,
+            }
+        }
+    if status_code != 200 or receipt != expected:
+        # An unrecognized response, including a service credential error,
+        # cannot authorize work or establish that sign-out succeeded.
+        raise Unavailable("Login could not confirm the Zebra Day session")
+
+
 async def complete_external_broker_callback(
     request: Request,
     settings: ZebraDaySettings,
@@ -413,54 +471,67 @@ async def complete_external_broker_callback(
         target = local_target(signer.loads(request.cookies.get(name, ""), max_age=LOGIN_LIFETIME))
     except BadData as exc:
         raise LoginRejected("invalid_state", "Broker state mismatch") from exc
-    try:
-        ca_bundle = settings.external_broker_ca_bundle
-        async with httpx.AsyncClient(
-            timeout=10.0, verify=ssl.create_default_context(cafile=ca_bundle) if ca_bundle else True
-        ) as client:
-            result = await client.post(
-                settings.external_broker_handoff_exchange_url,
-                json={"code": code},
-                headers={
-                    "Authorization": f"Bearer {settings.external_broker_service_token}",
-                    "X-LSMC-Service-ID": settings.external_broker_service_id,
-                },
-            )
-        if result.status_code >= 500:
-            raise Unavailable("Broker handoff unavailable")
-        if result.status_code != 200:
-            raise LoginRejected("auth_error", "Broker handoff refused")
-        payload = result.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        raise Unavailable("Broker handoff unavailable") from exc
+    status_code, payload = await _broker_request(settings, {"code": code})
+    if status_code != 200:
+        raise LoginRejected("auth_error", "Broker handoff refused")
     if (
         not isinstance(payload, dict)
         or payload.get("service") != settings.external_broker_service_id
         or payload.get("return_url") != auth.callback
         or payload.get("access_purpose") is not None
+        or payload.get("recipient_identity") is not None
+        or payload.get("buyer_identity") is not None
         or not isinstance(payload.get("user"), dict)
     ):
         raise LoginRejected("auth_error", "Invalid broker destination or identity")
     user = build_external_broker_identity(payload["user"], settings)
-    profile = _profile(user, settings.external_broker_login_url)
+    binding = payload.get("staff_session")
+    if (
+        not isinstance(binding, dict)
+        or set(binding) != {"child_id", "subject", "service", "expires_at"}
+        or binding["service"] != settings.external_broker_service_id
+        or binding["subject"] != user["sub"]
+        or not isinstance(binding["child_id"], str)
+        or not 1 <= len(binding["child_id"]) <= 128
+        or binding["child_id"].strip() != binding["child_id"]
+        or type(binding["expires_at"]) is not int
+    ):
+        raise LoginRejected("auth_error", "Missing or mismatched Zebra Day session")
+    profile = _profile(user, settings.external_broker_login_url, until=binding["expires_at"])
     response = RedirectResponse(url=target, status_code=302)
-    auth.browser.establish(request, response, profile.subject, context=profile.context)
+    try:
+        auth.browser.establish(
+            request,
+            response,
+            profile.subject,
+            context={**profile.context, "staff_child_id": binding["child_id"]},
+            valid_until=profile.valid_until,
+        )
+    except InvalidCredentials as exc:
+        raise LoginRejected("session_expired", "Zebra Day session ended") from exc
     response.delete_cookie(name, path="/", secure=True, httponly=True, samesite="lax")
     response.headers["Referrer-Policy"] = "no-referrer"
     return response
 
 
-def _session_user(request: Request) -> dict[str, Any] | None:
+async def _session_user(request: Request) -> dict[str, Any] | None:
     auth: BrowserAuth = request.app.state.browser_auth
+    if auth.login is None and request.headers.get("authorization"):
+        # An explicit machine credential must stand on its own restricted scope.
+        return None
     if auth.browser.cookie not in request.cookies:
         return None
     try:
         record = auth.browser.current(request)
     except (AccessDenied, InvalidCredentials):
+        if auth.login is None:
+            raise InvalidCredentials("Zebra Day session ended") from None
         request.state.cognito_auth_reason = "session_expired"
         return None
+    if auth.login is None:
+        await _staff_operation(request.app.state.settings, record, "introspect")
     return {
-        **record.context,
+        **{field: record.context[field] for field in PROFILE_FIELDS},
         "sub": record.identity.subject,
         "auth_mode": "cognito_session" if auth.login else "external_broker",
         "service_principal": False,
@@ -487,7 +558,10 @@ def _is_public(request: Request) -> bool:
     return (
         path.startswith("/static")
         or path.startswith("/files")
-        or path.startswith("/generated")
+        or (
+            path.startswith("/generated/")
+            and request.app.state.settings.auth_mode != "external_broker"
+        )
         or path.startswith("/etc")
     )
 
@@ -508,6 +582,67 @@ def _requires_json_response(request: Request) -> bool:
         return True
     accept = _clean(request.headers.get("accept")).lower()
     return "application/json" in accept and "text/html" not in accept
+
+
+def _staff_failure(
+    request: Request, error: InvalidCredentials | AccessDenied | Unavailable
+) -> Response:
+    if isinstance(error, Unavailable):
+        return JSONResponse(
+            {"detail": "staff_session_unavailable"},
+            status_code=503,
+            headers={"Cache-Control": "no-store"},
+        )
+    response: Response
+    if isinstance(error, AccessDenied):
+        response = JSONResponse({"detail": "staff_access_denied"}, status_code=403)
+    elif request.url.path == "/auth/logout":
+        response = RedirectResponse("/login", status_code=303)
+    elif request.method == "GET" and not _requires_json_response(request):
+        destination = request.url.path
+        if request.url.query:
+            destination += "?" + request.url.query
+        response = RedirectResponse("/login?next=" + quote(destination, safe="/"), status_code=302)
+    else:
+        response = JSONResponse({"detail": "staff_session_ended"}, status_code=401)
+    request.app.state.browser_auth.browser.logout(request, response)
+    return response
+
+
+async def external_broker_logout(request: Request, settings: ZebraDaySettings) -> Response:
+    """Only a deliberate form submission can revoke the current hosted child."""
+    auth: BrowserAuth = request.app.state.browser_auth
+    try:
+        record = auth.browser.current(request)
+        csrf = hmac.digest(
+            settings.session_secret_key.encode(),
+            b"zebra-day-sign-out:" + str(record.context["staff_child_id"]).encode(),
+            "sha256",
+        ).hex()
+        if request.method == "GET":
+            await _staff_operation(settings, record, "introspect")
+            confirmation: Response = request.app.state.templates.TemplateResponse(
+                request,
+                "modern/logout.html",
+                {"csrf": csrf},
+                headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"},
+            )
+            return confirmation
+        submitted = (await request.form()).get("csrf")
+        if (
+            request.headers.get("origin") != login_origin()
+            or not isinstance(submitted, str)
+            or not hmac.compare_digest(csrf.encode(), submitted.encode())
+        ):
+            return JSONResponse(
+                {"detail": "Current Zebra Day sign-out form required"}, status_code=403
+            )
+        await _staff_operation(settings, record, "revoke")
+    except (InvalidCredentials, AccessDenied, Unavailable) as exc:
+        return _staff_failure(request, exc)
+    response = RedirectResponse(url=auth.logout, status_code=303)
+    auth.browser.logout(request, response)
+    return response
 
 
 class CognitoAuthMiddleware(BaseHTTPMiddleware):
@@ -578,14 +713,20 @@ class CognitoAuthMiddleware(BaseHTTPMiddleware):
         if request.url.path in LOCAL_DOCS_PATHS and _is_loopback_request(request):
             return await call_next(request)  # type: ignore[no-any-return]
 
-        session_user = _session_user(request)
+        try:
+            session_user = await _session_user(request)
+        except (InvalidCredentials, AccessDenied, Unavailable) as exc:
+            return _staff_failure(request, exc)
         if session_user is not None:
             request.state.user = session_user
             request.state.auth_mode = str(session_user.get("auth_mode") or "session")
             request.state.authorized_by_email = session_user.get("email") or session_user.get(
                 "user_id"
             )
-            return await self._continue_authenticated(request, call_next)
+            response = await self._continue_authenticated(request, call_next)
+            if self.settings.auth_mode == "external_broker":
+                response.headers["Cache-Control"] = "private, no-store"
+            return response
 
         auth_reason = _clean(getattr(request.state, "cognito_auth_reason", ""))
         if auth_reason == "session_expired" and not _requires_json_response(request):

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sign out of Zebra Day</title>
+    <link rel="stylesheet" href="/static/zebra_modern.css">
+</head>
+<body class="auth-page">
+    <main class="auth-layout">
+        <section class="card auth-gateway-card">
+            <h1 class="auth-card-title">Sign out of Zebra Day?</h1>
+            <p class="auth-card-copy">This ends Zebra Day in this browser. Your other Dayhoff sessions stay open.</p>
+            <form method="post" action="/auth/logout">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <button type="submit" class="action-card auth-primary-btn">Sign out of Zebra Day</button>
+            </form>
+            <a href="/">Cancel</a>
+        </section>
+    </main>
+</body>
+</html>

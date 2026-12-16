@@ -4,6 +4,8 @@ Zebra Day manages networked Zebra label printers. Operators choose a lab, printe
 
 Before upgrading, [provision lab grants, registry templates and a separate simulation worker](zebra_day/docs/fleet_setup.md). This release changes how operators and API integrations get access.
 
+Current hosted deployments target LSMC Login and Login GUI **4.7.0**. See [operator sessions](zebra_day/docs/hosted_operations.md#operator-sessions) and [browser setup](zebra_day/docs/upgrade_11.md#configure-browser-sign-in) before upgrading.
+
 ## What changes in 11.0.0
 
 * **Sign-in** uses Cognito 4 signed cookies. Users sign in again after upgrading. Hosted deployments target LSMC Login and Login GUI 4.5.18. See [browser setup](https://github.com/Daylily-Informatics/zebra_day/blob/11.0.0/zebra_day/docs/upgrade_11.md#configure-browser-sign-in).

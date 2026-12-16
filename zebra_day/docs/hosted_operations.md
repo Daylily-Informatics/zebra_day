@@ -10,7 +10,7 @@ flowchart LR
     A["Authorized API client"] -->|HTTPS| G
     O <-->|Sign-in| B["Dayhoff login broker"]
     G --> Z["Zebra Day · FastAPI"]
-    Z -->|Exchange login handoff| B
+    Z -->|Exchange handoff, check or revoke child| B
     Z <-->|Fleet, templates, observations, jobs| D[("TapDB")]
     Z -->|ZPL over private TCP 9100| P["Lab printer"]
     P -->|Reply to device status query| Z
@@ -27,6 +27,16 @@ The container receives the deployment code, an absolute `ZEBRA_DAY_CONFIG_PATH`,
 Set `deployment.is_production` to the YAML boolean `true` for a production service or `false` for a nonproduction one. The deployment name can be `day` in either case. Production startup requires a dedicated DAG read identity. Set `authentication.dag_read_actor` and provide its token through the environment variable named by `authentication.dag_read_service_token_env`. The token must be at least 32 characters and distinct from the internal API key. Read the effective value under **Production Deployment** in **Config** or as `is_production` in `GET /api/v1/config`. Printer access is configured through the private network route described below.
 
 The GUI footer displays the Git ref, tag and commit supplied by the deployment. On Dayhoff, the service build receipt identifies the source tag and commit for the pinned image. The selected-service operator and full bootstrap use those fields for the footer. The activation receipt identifies the image actually selected for DAY. The Python distribution reports its version through `importlib.metadata.version("zebra_day")`.
+
+## Operator sessions
+
+Hosted Zebra Day uses the registered `zebra-day` service credential to call `POST /auth/handoff/consume` on Login. A sign-in starts from the Zebra Day login page. Login returns a one-use code to the registered callback. Zebra verifies the initiating browser state, service, return URL, account and role. The response must include a `staff_session` for that service and canonical subject, with an opaque `child_id` and integer Unix `expires_at`. Older cookies need a new sign-in.
+
+Each protected browser request sends `{"session":{"action":"introspect","child_id":"<child>","subject":"<canonical subject>"}}` to the same endpoint with `X-LSMC-Service-ID: zebra-day` and the registered bearer credential. Login checks the current child, browser parent and service access. The reply must contain the matching `staff_session`. This applies to GUI pages, API calls, generated previews and embedded TapDB. The current lab grants still apply. Explicit machine authorization uses its own route permissions, independent of browser state.
+
+Use **Account and settings → Sign out** to open the confirmation form. A POST to `/auth/logout` requires the current form token and Zebra origin. The server sends the same session request with `action` set to `revoke`. Login returns `{"child_id":"<child>","status":"revoked"}` on success, including repeat revocations. This ends only Zebra Day in the current browser. Authorized automation can select this child with Login’s `GET /api/v1/me/sessions` and revoke it with `POST /api/v1/me/sessions/revoke`, using its workforce token pair, a unique request ID, scope `child` and the selected child ID as target.
+
+An ended browser session leads to the local sign-in page on navigation or HTTP 401 on API requests. A denied identity receives HTTP 403. If the session decision is unavailable, Zebra blocks work with HTTP 503. Retry an interrupted sign-out from the same form. No browser logout redirects to the broker or upstream provider in hosted mode.
 
 ## Keep printers reachable across releases
 
