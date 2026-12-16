@@ -729,9 +729,7 @@ def hosted(tmp_path, monkeypatch):
         if json == {"code": "handoff-code"}:
             return httpx.Response(200, json=handoff)
         action = json["session"]["action"]
-        assert json == {
-            "session": {"action": action, "child_id": "zebra-child", "subject": "user"}
-        }
+        assert json == {"session": {"action": action, "child_id": "zebra-child", "subject": "user"}}
         return decisions[action]()
 
     monkeypatch.setattr(httpx.AsyncClient, "post", post)
