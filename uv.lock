@@ -499,14 +499,14 @@ wheels = [
 
 [[package]]
 name = "daylily-auth-cognito"
-version = "4.0.0"
+version = "4.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "python-jose", extra = ["cryptography"] },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0c/83/a6a0987d104e48bb0f486bac83db7ca4b4e871a1d47a2d56f753cbf51209/daylily_auth_cognito-4.0.0.tar.gz", hash = "sha256:a05bd53136399c305516ac252dfac989741167b146def195520b6b2b4bae0769", size = 105576, upload-time = "2026-12-14T00:05:20.756Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/2b/12/bebaf78f8a468df998cd0e40f5e1153016f231f13e8d8978edb8aaff69c4/daylily_auth_cognito-4.1.0.tar.gz", hash = "sha256:28e35d3be4140259cc8b38f904ab7ef2fc57f84cfa0d1492abdd47666e38aff0", size = 111320, upload-time = "2026-12-16T09:26:48.2Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e5/1c/8593225956bbdb4ef5ef8b373cfb854bcee4dc33b9768a0ed9e170c0be59/daylily_auth_cognito-4.0.0-py3-none-any.whl", hash = "sha256:1537a6f9d8031074e9e72afd4262a5c74d1486e0d0cfebcdf3421334f32fa150", size = 57332, upload-time = "2026-12-14T00:05:19.517Z" },
+    { url = "https://files.pythonhosted.org/packages/b6/c6/703e111cad8793412ae4bd23091c88396a3a137ea02cf96ce4eec26bee7d/daylily_auth_cognito-4.1.0-py3-none-any.whl", hash = "sha256:1ed79d1f24c74473a36bbfe228aa8925c05ba304963db65166872a09f93440a5", size = 59624, upload-time = "2026-12-16T09:26:46.896Z" },
 ]
 
 [package.optional-dependencies]
@@ -524,7 +524,7 @@ web = [
 
 [[package]]
 name = "daylily-tapdb"
-version = "18.0.1"
+version = "19.0.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cli-core-yo" },
@@ -538,9 +538,9 @@ dependencies = [
     { name = "typer" },
     { name = "uuid6" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3b/5d/f083a13effbfd1e8f13ae06536e53f57f680cb80166fb023486639962219/daylily_tapdb-18.0.1.tar.gz", hash = "sha256:54836423bcea0e36411a8b5afdba39146c456c342ccc4362329f556438508aef", size = 2107463, upload-time = "2026-12-15T08:04:28.292Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9d/bb/b8b18c1454a2bcba55bee60af901de0054fbe05c3bd35d089049c2679097/daylily_tapdb-19.0.3.tar.gz", hash = "sha256:8b366fd00c1bb34069c233442b2fbb7d1143c2cb3adbacc5148ee9ced3279ac5", size = 2174007, upload-time = "2026-12-16T09:34:48.117Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/61/75/8b03274abfb451f3211aface961440f880ab8aa2e3b449ce099020b03900/daylily_tapdb-18.0.1-py3-none-any.whl", hash = "sha256:fdfd78b130607583c9ccdf793cd66c827aff654d0449e89ffa508b2d9b30195a", size = 1089314, upload-time = "2026-12-15T08:04:18.01Z" },
+    { url = "https://files.pythonhosted.org/packages/cd/74/24311c0b18e35882d46bc4da59fd6a093bed0dfda18bf89ba6108d456946/daylily_tapdb-19.0.3-py3-none-any.whl", hash = "sha256:26cac6483985ae0c2a7557eb3cb48357154631a173286c27bbc2d7f30285f01e", size = 1140867, upload-time = "2026-12-16T09:34:40.396Z" },
 ]
 
 [[package]]
@@ -2486,8 +2486,8 @@ requires-dist = [
     { name = "bandit", extras = ["toml"], specifier = ">=1.8.0" },
     { name = "boto3", specifier = ">=1.26.0" },
     { name = "cli-core-yo", specifier = "==3.0.3" },
-    { name = "daylily-auth-cognito", extras = ["cli", "web"], specifier = "==4.0.0" },
-    { name = "daylily-tapdb", specifier = "==18.0.1" },
+    { name = "daylily-auth-cognito", extras = ["cli", "web"], specifier = "==4.1.0" },
+    { name = "daylily-tapdb", specifier = "==19.0.3" },
     { name = "fastapi", specifier = ">=0.109.0" },
     { name = "httpx" },
     { name = "ipython", specifier = ">=8.16.0" },
