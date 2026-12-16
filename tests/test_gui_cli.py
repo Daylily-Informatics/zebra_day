@@ -122,7 +122,6 @@ def test_gui_start_uses_configured_auth_mode_when_auth_option_omitted(monkeypatc
             "handoff_exchange_url": "https://localhost:8916/auth/handoff/consume",
             "service_token": "zebra-day-service-token",
             "callback_url": "https://localhost:8118/auth/lsmc/callback",
-            "logout_url": "https://localhost:8916/auth/logout",
         }
     )
     config_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")

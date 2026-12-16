@@ -18,8 +18,7 @@
                 <p class="auth-eyebrow">Zebra Day</p>
                 <h1 class="auth-title" data-testid="auth-error-title">{{ error_title }}</h1>
                 <p class="auth-description">
-                    Authentication failures stop on a dedicated Atlas-style review screen so
-                    zebra_day never falls back to a dashboard or mismatched callback flow.
+                    Review the sign-in result below before trying again.
                 </p>
             </div>
 
@@ -44,14 +43,14 @@
                         <i class="fas fa-right-to-bracket"></i>
                         <div>
                             <strong>Retry Login</strong>
-                            <small class="text-muted d-block">Start a new Cognito sign-in attempt</small>
+                            <small class="text-muted d-block">Start a new {{ "LSMC Login" if auth_mode == "external_broker" else "Cognito" }} sign-in attempt</small>
                         </div>
                     </a>
                     <a href="/auth/logout" class="action-card" data-testid="auth-error-logout">
                         <i class="fas fa-right-from-bracket"></i>
                         <div>
                             <strong>End Current Session</strong>
-                            <small class="text-muted d-block">Clear the current hosted-ui session before retrying</small>
+                            <small class="text-muted d-block">{% if auth_mode == "external_broker" %}Sign out of Zebra Day in this browser{% else %}Clear the current hosted-ui session before retrying{% endif %}</small>
                         </div>
                     </a>
                 </div>

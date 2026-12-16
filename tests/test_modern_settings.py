@@ -210,7 +210,6 @@ def test_settings_accepts_external_broker_mode(monkeypatch, tmp_path):
             "handoff_exchange_url": "https://dev.login.lsmc.com/auth/handoff/consume",
             "service_token": "zebra-day-service-token",
             "callback_url": "https://localhost:8118/auth/lsmc/callback",
-            "logout_url": "https://dev.login.lsmc.com/auth/logout",
         }
     )
     _write_config(config_path, "broker", payload)

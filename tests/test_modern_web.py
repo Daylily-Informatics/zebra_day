@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+import hashlib
+import re
 from dataclasses import replace
+from time import time
+from types import SimpleNamespace
+from unittest.mock import Mock
 from urllib.parse import parse_qs, urlparse
 
+import httpx
 import pytest
 import yaml
+from daylily_auth_cognito.errors import InvalidCredentials
 from fastapi.testclient import TestClient
 
 from tests.browser_auth import configure_cognito
@@ -13,6 +20,7 @@ from tests.runtime_config import configured_data, select_config, tapdb_target
 from zebra_day import __version__
 from zebra_day.client import ZebraDayClient
 from zebra_day.settings import ZebraDaySettings
+from zebra_day.web import auth as browser_auth
 from zebra_day.web.app import create_app
 
 
@@ -61,7 +69,6 @@ def _seed_client(tmp_path, monkeypatch, deployment="local") -> ZebraDayClient:
     settings = ZebraDaySettings.from_context()
     tapdb_target(settings, monkeypatch)
     from contextlib import nullcontext
-    from types import SimpleNamespace
 
     db = SimpleNamespace(
         lab=lambda lab: lab,
@@ -82,7 +89,6 @@ def _make_cognito_app(
 
 def _admin_app(tmp_path, monkeypatch):
     from contextlib import nullcontext
-    from types import SimpleNamespace
 
     monkeypatch.setattr(
         "zebra_day.client.store",
@@ -492,7 +498,7 @@ def test_config_page_redacts_secrets_and_admin_footer_contains_git_metadata(monk
     assert app.state.settings.session_secret_key not in config_response.text
     assert "LSMC Login target" in admin_response.text
     assert "Login GUI target" in admin_response.text
-    assert "4.5.18" in admin_response.text
+    assert "4.7.1" in admin_response.text
     assert "internal-secret-token" not in config_response.text
     assert "configured" in config_response.text
     assert "Active Config Path" in config_response.text
@@ -673,16 +679,8 @@ def test_auth_login_redirects_to_cognito_hosted_ui(tmp_path, monkeypatch):
     )
 
 
-@pytest.mark.parametrize(
-    "mismatch",
-    [
-        {},
-        {"service": "another-service"},
-        {"return_url": "https://other.invalid/auth/lsmc/callback"},
-        {"access_purpose": "commercial_buyer"},
-    ],
-)
-def test_login_4_5_18_handoff(tmp_path, monkeypatch, mismatch):
+@pytest.fixture
+def hosted(tmp_path, monkeypatch):
     monkeypatch.setenv("LSMC_AUTH_BROKER_SERVICE_ID", "zebra-day")
     monkeypatch.setenv("ZEBRA_DAY_PUBLIC_BASE_URL", "https://localhost:8118")
     monkeypatch.setenv("LSMC_AUTH_BROKER_CALLBACK_URL", "https://localhost:8118/auth/lsmc/callback")
@@ -695,92 +693,291 @@ def test_login_4_5_18_handoff(tmp_path, monkeypatch, mismatch):
         "https://dev.login.lsmc.com:8916/auth/handoff/consume",
     )
     monkeypatch.setenv("LSMC_AUTH_BROKER_SERVICE_TOKEN", "zebra-day-service-token")
-    monkeypatch.setenv(
-        "LSMC_AUTH_BROKER_LOGOUT_URL",
-        "https://dev.login.lsmc.com:8916/auth/logout",
+    monkeypatch.setenv("ZEBRA_FLEET_OBSERVER_SHA256", hashlib.sha256(b"observer").hexdigest())
+    binding = {
+        "child_id": "zebra-child",
+        "subject": "user",
+        "service": "zebra-day",
+        "expires_at": int(time()) + 600,
+    }
+    handoff = {
+        "service": "zebra-day",
+        "return_url": "https://localhost:8118/auth/lsmc/callback",
+        "staff_session": binding,
+        "user": {
+            "canonical_user_id": "user",
+            "email": "operator@lsmc.com",
+            "display_name": "Operator",
+            "groups": ["lsmc:global-admin"],
+            "roles": [],
+            "service_entitlements": [],
+        },
+    }
+    decisions = {
+        "introspect": Mock(return_value=httpx.Response(200, json={"staff_session": binding})),
+        "revoke": Mock(
+            return_value=httpx.Response(200, json={"child_id": "zebra-child", "status": "revoked"})
+        ),
+    }
+
+    async def post(self, url, *, json, headers):
+        assert url == "https://dev.login.lsmc.com:8916/auth/handoff/consume"
+        assert headers == {
+            "Authorization": "Bearer zebra-day-service-token",
+            "X-LSMC-Service-ID": "zebra-day",
+        }
+        if json == {"code": "handoff-code"}:
+            return httpx.Response(200, json=handoff)
+        action = json["session"]["action"]
+        assert json == {"session": {"action": action, "child_id": "zebra-child", "subject": "user"}}
+        return decisions[action]()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    app = create_app(auth="external_broker", client=_seed_client(tmp_path, monkeypatch))
+    with TestClient(app, base_url="https://localhost:8118", follow_redirects=False) as client:
+        yield SimpleNamespace(client=client, handoff=handoff, **decisions)
+
+
+def _hosted_login(client):
+    login = client.get("/auth/login?next=/printers")
+    assert login.status_code == 302
+    login_url = urlparse(login.headers["location"])
+    assert f"{login_url.scheme}://{login_url.netloc}{login_url.path}" == (
+        "https://dev.login.lsmc.com:8916/auth/login"
+    )
+    query = parse_qs(login_url.query)
+    assert query["service"] == ["zebra-day"]
+    assert query["next"] == ["/printers"]
+    assert query["callback_url"] == ["https://localhost:8118/auth/lsmc/callback"]
+    return f"/auth/lsmc/callback?code=handoff-code&state={query['state'][0]}"
+
+
+@pytest.fixture
+def operator(hosted):
+    client = hosted.client
+    callback = client.get(_hosted_login(client))
+    assert callback.status_code == 302
+    assert callback.headers["location"] == "/printers"
+    assert "Secure" in callback.headers["set-cookie"]
+    assert "HttpOnly" in callback.headers["set-cookie"]
+    return hosted
+
+
+@pytest.mark.parametrize(
+    "mismatch",
+    [
+        {"service": "another-service"},
+        {"return_url": "https://other.invalid/auth/lsmc/callback"},
+        {"access_purpose": "commercial_buyer"},
+        {"recipient_identity": {}},
+        {"staff_session": None},
+        {"staff_session": {"subject": "other"}},
+        {"staff_session": {"service": "other"}},
+        {"staff_session": {"expires_at": True}},
+        {"staff_session": {"child_id": ""}},
+        {"staff_session": {"parent_id": "unexpected"}},
+    ],
+)
+def test_staff_handoff_rejects_mismatched_binding(hosted, mismatch):
+    if isinstance(mismatch.get("staff_session"), dict):
+        hosted.handoff["staff_session"].update(mismatch["staff_session"])
+    else:
+        hosted.handoff.update(mismatch)
+    callback = hosted.client.get(_hosted_login(hosted.client))
+    assert callback.headers["location"] == "/auth/error?reason=auth_error"
+    assert hosted.client.get("/my_health").status_code == 401
+
+
+def test_expired_staff_handoff_cannot_start_a_cookie(hosted):
+    hosted.handoff["staff_session"]["expires_at"] = 1
+    callback = hosted.client.get(_hosted_login(hosted.client))
+    assert callback.headers["location"] == "/auth/error?reason=session_expired"
+    assert hosted.client.get("/my_health").status_code == 401
+
+
+def test_staff_sign_ins_are_isolated_and_accepted_sessions_are_rechecked(hosted):
+    client = hosted.client
+    first, second = _hosted_login(client), _hosted_login(client)
+    assert client.get(first).headers["location"] == "/printers"
+    assert client.get(first).headers["location"] == "/auth/error?reason=state_mismatch"
+    hosted.handoff.pop("staff_session")
+    assert client.get(second).headers["location"] == "/auth/error?reason=auth_error"
+    health = client.get("/my_health")
+    assert health.status_code == 200
+    principal = health.json()["principal"]
+    assert principal["email"] == "operator@lsmc.com"
+    assert principal["roles"] == ["ADMIN", "OPERATOR"]
+    assert principal["auth_mode"] == "external_broker"
+    assert "zebra-child" not in health.text
+    assert client.get("/printers").status_code == 200
+    assert hosted.introspect.call_count == 2
+
+
+@pytest.mark.parametrize("path", ["/printers", "/generated/preview.png", "/tapdb/"])
+def test_ended_session_sends_protected_pages_to_deliberate_sign_in(operator, path):
+    operator.introspect.return_value = httpx.Response(401, json={"detail": "staff_session_ended"})
+    response = operator.client.get(path)
+    assert response.headers["location"] == f"/login?next={path}"
+    assert "LSMC Login" in operator.client.get(response.headers["location"]).text
+    assert operator.client.get("/my_health").status_code == 401
+    operator.introspect.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("status", "detail"), [(401, "staff_session_ended"), (403, "staff_access_denied")]
+)
+def test_ended_or_denied_session_blocks_api_writes(operator, status, detail):
+    operator.introspect.return_value = httpx.Response(status, json={"detail": detail})
+    response = operator.client.post("/api/v1/print", json={})
+    assert response.status_code == status
+    assert response.json() == {"detail": detail}
+    assert operator.client.get("/my_health").status_code == 401
+    operator.introspect.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        httpx.Response(401, json={"detail": "registered service credential required"}),
+        httpx.Response(403, json={"detail": "registered service credential denied"}),
+        httpx.Response(503),
+        httpx.Response(200, json={"staff_session": {}}),
+        httpx.Response(200, text="invalid"),
+        httpx.ConnectError("offline"),
+    ],
+)
+def test_uncertain_staff_authority_disallows_access_and_retains_retry(operator, fault):
+    operator.introspect.side_effect = [fault]
+    response = operator.client.get("/my_health")
+    assert response.status_code == 503
+    assert response.json() == {"detail": "staff_session_unavailable"}
+    operator.introspect.side_effect = None
+    assert operator.client.get("/my_health").status_code == 200
+
+
+def test_machine_scope_is_independent_of_a_browser_cookie(operator):
+    headers = {"Authorization": "Bearer observer"}
+    assert operator.client.get("/obs_documentation", headers=headers).status_code == 200
+    assert operator.client.post("/api/v1/print", headers=headers, json={}).status_code == 403
+    operator.introspect.assert_not_called()
+
+
+def test_hosted_sign_out_requires_current_form_and_matching_revocation_receipt(operator):
+    client = operator.client
+    path = "/auth/logout"
+    form = client.get(path)
+    assert form.status_code == 200
+    csrf = re.search(r'name="csrf" value="([^"]+)"', form.text).group(1)
+    headers = {"Origin": "https://localhost:8118"}
+    assert client.post(path, data={"csrf": csrf}).status_code == 403
+    assert client.post(path, headers=headers, data={"csrf": "other"}).status_code == 403
+    operator.revoke.assert_not_called()
+    operator.revoke.side_effect = [
+        httpx.Response(200, json={"child_id": "other", "status": "revoked"}),
+        httpx.ConnectError("broker offline"),
+    ]
+    for _ in range(2):
+        assert client.post(path, headers=headers, data={"csrf": csrf}).status_code == 503
+        assert "__Host-zebra_day_session.generation" not in client.cookies
+    operator.revoke.side_effect = None
+    result = client.post(path, headers=headers, data={"csrf": csrf})
+    assert result.status_code == 303
+    assert result.headers["location"] == "/login"
+    assert client.get("/my_health").status_code == 401
+    assert client.get(path).headers["location"] == "/login"
+
+
+def test_sign_out_fences_both_pending_and_already_redeemed_callbacks(operator):
+    client = operator.client
+    pending = _hosted_login(client)
+    late_cookie = next(c for c in client.cookies.jar if c.name == "__Host-zebra_day_session")
+    form = client.get("/auth/logout")
+    csrf = re.search(r'name="csrf" value="([^"]+)"', form.text).group(1)
+    result = client.post(
+        "/auth/logout", headers={"Origin": "https://localhost:8118"}, data={"csrf": csrf}
+    )
+    assert result.status_code == 303
+    assert client.get(pending).headers["location"] == "/auth/error?reason=state_mismatch"
+    # Deliver an older successful callback's session cookie after logout.
+    client.cookies.jar.set_cookie(late_cookie)
+    assert client.get("/my_health").status_code == 401
+    operator.introspect.assert_called_once()
+    assert client.get(_hosted_login(client)).headers["location"] == "/printers"
+    assert client.get("/my_health").status_code == 200
+
+
+def _logout_form(client):
+    page = client.get("/auth/logout")
+    return re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
+
+
+def _leave_hosted(client, csrf):
+    return client.post(
+        "/auth/logout", headers={"Origin": "https://localhost:8118"}, data={"csrf": csrf}
     )
 
-    class FakeResponse:
-        status_code = 200
 
-        def json(self):
-            return {
-                "service": "zebra-day",
-                "return_url": "https://localhost:8118/auth/lsmc/callback",
-                "issued_at": "2026-12-13T12:30:00Z",
-                **mismatch,
-                "user": {
-                    "canonical_user_id": "usr_johnm",
-                    "email": "johnm@lsmc.com",
-                    "display_name": "John Major",
-                    "groups": ["lsmc:global-admin"],
-                    "roles": [],
-                    "service_entitlements": [],
-                },
-            }
-
-    class FakeAsyncClient:
-        def __init__(self, *, timeout, verify):
-            self.timeout = timeout
-            self.verify = verify
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, exc_type, exc, tb):
-            return None
-
-        async def post(self, url, json, headers):
-            assert url == "https://dev.login.lsmc.com:8916/auth/handoff/consume"
-            assert json == {"code": "handoff-code"}
-            assert headers == {
-                "Authorization": "Bearer zebra-day-service-token",
-                "X-LSMC-Service-ID": "zebra-day",
-            }
-            return FakeResponse()
-
-    monkeypatch.setattr("zebra_day.web.auth.httpx.AsyncClient", FakeAsyncClient)
-    app = create_app(
-        auth="external_broker",
-        client=_seed_client(tmp_path, monkeypatch),
-    )
-
-    with TestClient(app, base_url="https://localhost:8118") as client:
-        login = client.get("/auth/login?next=/printers", follow_redirects=False)
-        assert login.status_code == 302
-        login_url = urlparse(login.headers["location"])
-        assert f"{login_url.scheme}://{login_url.netloc}{login_url.path}" == (
-            "https://dev.login.lsmc.com:8916/auth/login"
+@pytest.mark.parametrize("expired_locally", [False, True])
+def test_confirmed_exit_fences_earlier_attempts_even_when_already_ended(
+    operator, monkeypatch, expired_locally
+):
+    client = operator.client
+    pending = _hosted_login(client)
+    csrf = _logout_form(client)
+    if expired_locally:
+        deadline = int(csrf.partition(".")[0])
+        monkeypatch.setattr(browser_auth, "time", lambda: deadline)
+        monkeypatch.setattr(
+            browser_auth, "_bound_record", Mock(side_effect=InvalidCredentials("expired"))
         )
-        query = parse_qs(login_url.query)
-        assert query["service"] == ["zebra-day"]
-        assert query["next"] == ["/printers"]
-        assert query["callback_url"] == ["https://localhost:8118/auth/lsmc/callback"]
+    else:
+        operator.revoke.return_value = httpx.Response(401, json={"detail": "staff_session_ended"})
+    assert _leave_hosted(client, csrf.replace(".", ".x")).status_code == 403
+    assert "__Host-zebra_day_session.generation" not in client.cookies
+    assert _leave_hosted(client, csrf).status_code == 303
+    assert "__Host-zebra_day_session.generation" in client.cookies
+    assert "__Host-zebra_day_session" not in client.cookies
+    assert client.get(pending).headers["location"] == "/auth/error?reason=state_mismatch"
+    assert operator.revoke.call_count == (0 if expired_locally else 1)
 
-        callback = client.get(
-            f"/auth/lsmc/callback?code=handoff-code&state={query['state'][0]}",
-            follow_redirects=False,
-        )
-        assert callback.status_code == 302
-        if mismatch:
-            assert callback.headers["location"] == "/auth/error?reason=auth_error"
-            assert client.get("/my_health").status_code == 401
-            return
-        assert callback.headers["location"] == "/printers"
-        assert "Secure" in callback.headers["set-cookie"]
-        assert "HttpOnly" in callback.headers["set-cookie"]
-        replay = client.get(
-            f"/auth/lsmc/callback?code=handoff-code&state={query['state'][0]}",
-            follow_redirects=False,
-        )
-        assert replay.headers["location"] == "/auth/error?reason=state_mismatch"
 
-        health = client.get("/my_health")
-        assert health.status_code == 200
-        principal = health.json()["principal"]
-        assert principal["email"] == "johnm@lsmc.com"
-        assert principal["roles"] == ["ADMIN", "OPERATOR"]
-        assert principal["auth_mode"] == "external_broker"
+def test_missing_session_cannot_confirm_sign_out(operator):
+    client = operator.client
+    csrf = _logout_form(client)
+    client.cookies.delete("__Host-zebra_day_session")
+    assert _leave_hosted(client, csrf).status_code == 401
+    assert "__Host-zebra_day_session.generation" not in client.cookies
+    operator.revoke.assert_not_called()
+
+
+def test_later_login_and_pending_attempt_outlive_the_previous_marker(operator, monkeypatch):
+    client = operator.client
+    name = "__Host-zebra_day_session.generation"
+    lifetime = browser_auth.SESSION_LIFETIME + browser_auth.LOGIN_LIFETIME
+    monkeypatch.setattr(browser_auth, "time", lambda: time() - lifetime + 10)
+    assert _leave_hosted(client, _logout_form(client)).status_code == 303
+    deadline = int(client.cookies[name].partition(".")[0])
+    monkeypatch.setattr(browser_auth, "time", lambda: deadline - 1)
+    assert client.get(_hosted_login(client)).headers["location"] == "/printers"
+    pending = _hosted_login(client)
+    client.cookies.delete(name)
+    monkeypatch.setattr(browser_auth, "time", lambda: deadline)
+    assert client.get("/my_health").status_code == 200
+    assert client.get(pending).headers["location"] == "/printers"
+    assert name not in client.cookies
+    assert client.get("/my_health").status_code == 200
+    late = next(c for c in client.cookies.jar if c.name == "__Host-zebra_day_session")
+    assert _leave_hosted(client, _logout_form(client)).status_code == 303
+    client.cookies.jar.set_cookie(late)
+    assert client.get("/my_health").status_code == 401
+
+
+def test_early_marker_removal_cannot_reopen_access(operator):
+    client = operator.client
+    assert _leave_hosted(client, _logout_form(client)).status_code == 303
+    assert client.get(_hosted_login(client)).headers["location"] == "/printers"
+    client.cookies.delete("__Host-zebra_day_session.generation")
+    assert client.get("/my_health").status_code == 401
 
 
 def test_auth_error_page_does_not_render_dashboard(tmp_path, monkeypatch):

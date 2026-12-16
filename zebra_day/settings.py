@@ -127,7 +127,6 @@ def build_default_config_template(deployment: str | None = None) -> bytes:
                 "handoff_exchange_url": "",
                 "service_token": "",
                 "callback_url": "",
-                "logout_url": "",
                 "ca_bundle": "",
             },
             "cognito_region": "",
@@ -223,7 +222,6 @@ def validate_settings_yaml(content: str) -> list[str]:
                     "handoff_exchange_url",
                     "callback_url",
                     "service_token",
-                    "logout_url",
                 ):
                     if not str(broker.get(key) or "").strip():
                         errors.append(f"authentication.external_broker.{key} is required")
@@ -315,7 +313,6 @@ class ZebraDaySettings:
     external_broker_handoff_exchange_url: str
     external_broker_service_token: str
     external_broker_callback_url: str
-    external_broker_logout_url: str
     external_broker_ca_bundle: str
     tapdb_client_id: str
     tapdb_owner_repo_name: str
@@ -516,12 +513,6 @@ class ZebraDaySettings:
                 os.environ.get("LSMC_AUTH_BROKER_CALLBACK_URL")
                 or os.environ.get("ZEBRA_DAY_EXTERNAL_BROKER_CALLBACK_URL")
                 or auth_external_broker.get("callback_url")
-                or ""
-            ).strip(),
-            external_broker_logout_url=str(
-                os.environ.get("LSMC_AUTH_BROKER_LOGOUT_URL")
-                or os.environ.get("ZEBRA_DAY_EXTERNAL_BROKER_LOGOUT_URL")
-                or auth_external_broker.get("logout_url")
                 or ""
             ).strip(),
             external_broker_ca_bundle=str(

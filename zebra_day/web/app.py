@@ -30,6 +30,7 @@ from zebra_day.web.auth import (
     CognitoAuthMiddleware,
     LoginRejected,
     complete_external_broker_callback,
+    external_broker_logout,
     local_target,
     setup_browser,
     start_external_broker_login,
@@ -498,6 +499,8 @@ def create_app(
         binding = app.state.browser_auth
         if binding is None:
             return RedirectResponse(url="/login", status_code=302)
+        if resolved_settings.auth_mode == "external_broker":
+            return await external_broker_logout(request, resolved_settings)
         response = RedirectResponse(url=binding.logout, status_code=302)
         binding.browser.logout(request, response)
         return response

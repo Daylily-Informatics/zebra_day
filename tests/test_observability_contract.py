@@ -221,7 +221,6 @@ def test_external_broker_fleet_observer_reads_packaged_documentation(monkeypatch
         "LSMC_AUTH_BROKER_LOGIN_URL": "https://login.example.invalid/auth/login",
         "LSMC_AUTH_BROKER_HANDOFF_EXCHANGE_URL": "https://login.example.invalid/auth/handoff/consume",
         "LSMC_AUTH_BROKER_SERVICE_TOKEN": "fixture-broker",
-        "LSMC_AUTH_BROKER_LOGOUT_URL": "https://login.example.invalid/auth/logout",
         "ZEBRA_FLEET_OBSERVER_SHA256": hashlib.sha256(b"fixture-observer").hexdigest(),
         "ZEBRA_ATLAS_LABEL_TOKEN_SHA256": hashlib.sha256(b"fixture-atlas").hexdigest(),
         "ZEBRA_BLOOM_PRINT_TOKEN_SHA256": hashlib.sha256(b"fixture-bloom").hexdigest(),

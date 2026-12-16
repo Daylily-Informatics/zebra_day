@@ -9,6 +9,8 @@
     <link rel="stylesheet" href="/static/zebra_modern.css?v={{ cache_bust | default('1') }}">
 </head>
 <body class="auth-page">
+    {% set hosted = auth_mode == "external_broker" %}
+    {% set provider = "LSMC Login" if hosted else "AWS Cognito" %}
     {% include "modern/_chrome.html" %}
     <div class="zebra-stripe-bar"></div>
     <main class="auth-layout">
@@ -16,12 +18,8 @@
             <div class="auth-copy">
                 <span class="auth-badge">Authentication Required</span>
                 <p class="auth-eyebrow">Zebra Day</p>
-                <h1 class="auth-title">Operator access stays on the deployment-auth rail.</h1>
-                <p class="auth-description">
-                    Zebra Day now follows the same Atlas-style movement: protected routes land on the
-                    public login page, continue through `/auth/login`, and return through the
-                    deployment-managed callback URL registered in Cognito.
-                </p>
+                <h1 class="auth-title">Sign in to Zebra Day</h1>
+                <p class="auth-description">Use your operator account to manage printers and labels.</p>
             </div>
 
             <section class="card auth-gateway-card" data-testid="login-card">
@@ -31,18 +29,18 @@
                     </div>
                     <div>
                         <p class="auth-card-kicker">Zebra Day Operator Console</p>
-                        <h2 class="auth-card-title">Sign in with AWS Cognito</h2>
+                        <h2 class="auth-card-title">Sign in with {{ provider }}</h2>
                     </div>
                 </div>
                 <p class="auth-card-copy">
-                    Fleet printing access is granted from deployment-managed Cognito groups after the
-                    canonical callback completes.
+                    {% if hosted %}Signing out here ends only Zebra Day in this browser.
+                    {% else %}Your Cognito groups determine your fleet access.{% endif %}
                 </p>
                 <a href="/auth/login?next={{ login_next | urlencode }}" class="action-card auth-primary-btn" data-testid="login-cta">
                     <i class="fas fa-right-to-bracket"></i>
                     <div>
-                        <strong>Sign in with AWS Cognito</strong>
-                        <small class="text-muted d-block">Start the canonical Zebra Day sign-in flow</small>
+                        <strong>Sign in with {{ provider }}</strong>
+                        <small class="text-muted d-block">Return to Zebra Day after sign-in</small>
                     </div>
                 </a>
                 <p class="auth-secondary-copy">
