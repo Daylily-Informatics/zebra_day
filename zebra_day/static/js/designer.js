@@ -483,9 +483,11 @@ async function printDesk(){
         <div id="inputs" class="zd-stack"></div>${field("copies","Copies",1,"number","min=1 max=100 required")}
         <div class="zd-actions">${btn("proof","Preview job","zd-primary")}${btn("send","Send to printer","",true)}</div>
         </div><div class="zd-panel zd-pad zd-stack"><h2>Print preview</h2><div id="proof-box"></div></div></div>`
+    const proofButton=page.querySelector('button[data-act="proof"]')
+    const sendButton=page.querySelector('button[data-act="send"]')
     let pending=null
     function reset(){
-        $("send").disabled=true
+        sendButton.disabled=true
         pending=null
         if(operation.current())return
         $("proof-box").innerHTML=blank("Preview required","Review the printer, label and fields on the left.")
@@ -513,7 +515,7 @@ async function printDesk(){
         run(async()=>{
             if(b.dataset.act==="reviewed"){
                 operation.finish(operation.current(),"reviewed")
-                $("proof").disabled=false
+                proofButton.disabled=false
                 reset()
             }else if(b.dataset.act==="proof"){
                 reset()
@@ -536,11 +538,11 @@ async function printDesk(){
                   <pre>${esc(preview.zpl_content)}</pre></div>`
                 const {printer_euid,printer_ip,version,zpl_content,copies}=preview
                 pending={...job,preview:{printer_euid,printer_ip,version,zpl_content,copies}}
-                $("send").disabled=false
+                sendButton.disabled=false
             }else if(b.dataset.act==="send"&&pending){
                 const job={...pending,request_id:operation.begin()}
                 pending=null
-                $("proof").disabled=true
+                proofButton.disabled=true
                 $("proof-box").textContent="Sending…"
                 let message,ok=false
                 try{
@@ -549,10 +551,10 @@ async function printDesk(){
                     ok=result.status==="submitted"
                     message={submitted:"Sent to printer",dispatch_unknown:"Delivery uncertain · Inspect the printer before resending",not_sent:"Not sent",dispatch_pending:"Pending"}[result.status]||result.status
                 }catch(error){message=error.message+" · Check Jobs before resending."}
-                $("proof").disabled=!!operation.current()
+                proofButton.disabled=!!operation.current()
                 $("proof-box").innerHTML=receipt(job.request_id,message,ok)
             }
-        },b).finally(()=>{$("send").disabled=!pending})
+        },b).finally(()=>{sendButton.disabled=!pending})
     })
 }
 export {printDesk}
