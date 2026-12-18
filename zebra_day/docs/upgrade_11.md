@@ -32,7 +32,7 @@ new allocations. Both profiles use specification `2.0.0` and issuer `zebra-day`.
 
 | Role | Site | Generic / template / lineage | Registry revision |
 | --- | --- | --- | --- |
-| DAY web | M | ZG / ZX / ZE | `71913c923a378ec1c758908c1660b47d67429632` |
+| DAY web | M | ZG / ZX / ZE | `31a796b44bbd9b767eea81edb41dc71e521e5556` |
 | Isolated simulator | Z | ZGX / ZTX / ZEX | `zebra-day-isolated-fixture-1` |
 
 Use `/app/zebra_day/etc/meridian_day_profile.json` with DAY’s approved registry

@@ -517,7 +517,7 @@ def test_packaged_registry_fixtures_match_zebra_prefix_ownership():
 @pytest.mark.parametrize(
     ("profile_name", "site", "roles", "revision"),
     [
-        ("day", "M", ("ZG", "ZX", "ZE"), "71913c923a378ec1c758908c1660b47d67429632"),
+        ("day", "M", ("ZG", "ZX", "ZE"), "31a796b44bbd9b767eea81edb41dc71e521e5556"),
         ("simulator", "Z", ("ZGX", "ZTX", "ZEX"), "zebra-day-isolated-fixture-1"),
     ],
 )
