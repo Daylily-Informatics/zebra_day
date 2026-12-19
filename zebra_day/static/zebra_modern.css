@@ -1348,6 +1348,9 @@ html[data-theme="cbf"] body {
   color: var(--lsmc-dashboard-text);
 }
 
+/* The workspace owns its foreground/background pairs. In particular, fleet
+   filters and label pickers are buttons, but are not solid action buttons. */
+@scope (html) to (.zd, .zd-mast) {
 html[data-theme="light"] .header,
 html[data-theme="light"] .topbar,
 html[data-theme="light"] .top-bar,
@@ -1838,6 +1841,8 @@ html[data-theme="cbf"] body > div[style*="height: 18px"][style*="background"] {
   color: var(--lsmc-dashboard-button-text) !important;
 }
 
+}
+
 /* LSMC S.SF and Viridis skin additions. Color-only overrides; original remains unchanged. */
 html[data-theme="ssf"] {
   color-scheme: light;
@@ -1924,6 +1929,7 @@ html[data-theme="viridis-dark"] body {
   color: var(--lsmc-dashboard-text) !important;
 }
 
+@scope (html) to (.zd, .zd-mast) {
 html[data-theme="ssf"] .header,
 html[data-theme="ssf"] .topbar,
 html[data-theme="ssf"] .top-bar,
@@ -2196,6 +2202,8 @@ html[data-theme="viridis-dark"] [class*="rejected"] {
   background: var(--lsmc-status-danger-bg) !important;
   color: var(--lsmc-status-danger-text) !important;
   border-color: var(--lsmc-status-danger-border) !important;
+}
+
 }
 
 .lsmc-theme-global {

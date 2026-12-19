@@ -1,17 +1,30 @@
+/* IBM Design Language — Cool Gray, Blue and Teal
+   https://www.ibm.com/design/language/color/ */
 :root {
-  --paper:#f5f7fa; --sheet:#fff; --quiet:#f7f9fc; --ink:#17243a; --sub:#53647b;
-  --rule:#dce3eb; --inkblue:#244fd6; --brand:#315bdb; --onbrand:white;
-  --soft:#edf3ff; --ok:#08745d; --mint:#e1f6ee; --warn:#92510d; --sand:#fff2d8;
-  --bad:#ad2947; --rose:#ffebef; --grid:#ccd4e1; --depth:0 1px 3px #192c4207;
+  --paper:#f2f4f8; --sheet:#fff; --quiet:#f2f4f8; --ink:#121619; --sub:#4d5358;
+  --rule:#c1c7cd; --edge:#697077; --grid:#dde1e6; --depth:0 1px 3px #1216190a;
+  --brand:#0043ce; --onbrand:#fff; --inkblue:#002d9c; --soft:#edf5ff; --selected:#001d6c;
+  --ok:#005d5d; --mint:#d9fbfb; --warn:#684e00; --sand:#fcf4d6;
+  --bad:#a2191f; --rose:#fff1f1;
   color-scheme:light;
 }
 html:is([data-theme=dark],[data-theme=viridis-dark]){
-  --paper:#10151f; --sheet:#18202e; --quiet:#1d2838; --ink:#eef3fc; --sub:#a4b4ca;
-  --rule:#324255; --inkblue:#a1bcff; --brand:#9fbcff; --onbrand:#101c32;
-  --soft:#23375c; --ok:#7bdfbc; --mint:#123e37; --warn:#ffd18c; --sand:#49371c;
-  --bad:#ffa7bb; --rose:#482635; --grid:#354257; color-scheme:dark;
+  --paper:#121619; --sheet:#21272a; --quiet:#343a3f; --ink:#f2f4f8; --sub:#c1c7cd;
+  --rule:#4d5358; --edge:#a2a9b0; --grid:#4d5358;
+  --brand:#a6c8ff; --onbrand:#001141; --inkblue:#a6c8ff; --soft:#001d6c; --selected:#edf5ff;
+  --ok:#9ef0f0; --mint:#022b30; --warn:#fddc69; --sand:#302400;
+  --bad:#ffb3b8; --rose:#520408; color-scheme:dark;
 }
-html:is([data-theme=ssf],[data-theme=viridis]){--brand:#006c68;--inkblue:#006c68;--soft:#ebf9f7}
+html:is([data-theme=ssf],[data-theme=viridis]){
+  --brand:#005d5d; --inkblue:#004144; --soft:#d9fbfb; --selected:#022b30;
+}
+html[data-theme=viridis-dark]{
+  --brand:#3ddbd9; --onbrand:#081a1c; --inkblue:#9ef0f0; --soft:#022b30; --selected:#d9fbfb;
+}
+body:has(.zd) {
+  --lsmc-dashboard-bg:var(--paper); --lsmc-dashboard-text:var(--ink);
+  --lsmc-dashboard-muted:var(--sub); --lsmc-dashboard-surface:var(--sheet);
+}
 html body {
   background:var(--paper);color:var(--ink);font:400 calc(14px + var(--dayhoff-font-offset,0px))/1.5
   Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:-.012em;
@@ -57,11 +70,13 @@ body .btn-primary {background:var(--brand);color:var(--onbrand)}
 .zd :is(button,input,select,textarea),.zd .zd-button {appearance:auto;border:1px solid var(--rule);color:var(--ink);background:var(--sheet);font:inherit;border-radius:9px;min-height:38px;padding:8px 12px;min-width:0;max-width:100%;line-height:1.35}
 .zd :is(button,select,input[type=checkbox]),.zd .zd-button {cursor:pointer}
 .zd :is(button,.zd-button) {display:inline-flex;justify-content:center;align-items:center;gap:7px;box-shadow:var(--depth);font-weight:550;transition:background .14s,border-color .14s;white-space:normal}
-.zd :is(button,.zd-button):hover {background:var(--quiet);border-color:var(--grid);color:var(--ink)}
-.zd .zd-primary,.zd .zd-primary:hover {background:var(--brand);border-color:transparent;color:var(--onbrand)}
-.zd .zd-primary:hover {filter:brightness(.93)}
+.zd :is(button,.zd-button):where(:not(:disabled)):hover {background:var(--quiet);border-color:var(--edge);color:var(--ink)}
+.zd .zd-primary,.zd .zd-primary:where(:not(:disabled)):hover {background:var(--brand);border-color:transparent;color:var(--onbrand)}
+.zd .zd-primary:where(:not(:disabled)):hover {filter:brightness(.93)}
 .zd button.zd-plain {padding:4px;min-height:28px;background:none;border:0;box-shadow:none;color:var(--inkblue)}
-.zd :is(button,input,select):disabled {opacity:.53;cursor:not-allowed}
+.zd :is(input,select,textarea) {border-color:var(--edge)}
+.zd ::placeholder {color:var(--sub);opacity:1}
+.zd :is(button,input,select,textarea):disabled {background:var(--quiet);color:var(--sub);border-color:var(--rule);cursor:not-allowed;filter:none}
 .zd label {display:grid;gap:6px;font-weight:550;font-size:.92em;min-width:0;color:var(--sub)}
 .zd label:has(>input[type=checkbox]) {display:flex;align-items:center;gap:9px;color:var(--ink)}
 .zd input[type=checkbox] {width:17px;height:17px;min-height:0;accent-color:var(--brand);flex-shrink:0}
@@ -83,16 +98,18 @@ body .btn-primary {background:var(--brand);color:var(--onbrand)}
 .zd .zd-banner,#zd-error,.zd #zd-status:not(:empty) {padding:12px 16px;border-radius:10px;margin:14px 0;overflow-wrap:anywhere}
 #zd-error {background:var(--rose);color:var(--bad)}
 .zd #zd-status:not(:empty) {background:var(--soft);color:var(--inkblue)}
-.zd #page[aria-busy=true] {cursor:progress;opacity:.67}
+.zd #page[aria-busy=true] {cursor:progress}
 .zd-panel,.zd dialog {background:var(--sheet);border:1px solid var(--rule);box-shadow:var(--depth);border-radius:16px;min-width:0;color:var(--ink)}
 .zd-pad,.zd-panel>.zd-tools,.zd-panel>.zd-foot {padding:18px 20px}
 .zd-stack {display:grid;gap:16px;min-width:0;align-content:start}
 .zd-pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .zd-metrics {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr));gap:10px}
 .zd .zd-metric {align-items:flex-start;flex-direction:column;text-align:left;gap:10px;border-radius:14px;box-shadow:var(--depth);padding:16px 18px}
-.zd .zd-metric[aria-pressed=true],.zd .zd-pick[aria-pressed=true]{border-color:var(--brand);box-shadow:inset 0 0 0 1px var(--brand);background:var(--soft)}
-.zd-metric>strong {font-size:2em;line-height:1.15;letter-spacing:-.05em;font-weight:625;font-variant-numeric:tabular-nums}
-.zd-metric span {font-weight:500;color:var(--sub);font-size:.94em}
+.zd :is(.zd-metric,.zd-pick) {background:var(--sheet);color:var(--ink)}
+.zd :is(.zd-metric,.zd-pick)[aria-pressed=true] {border-color:var(--brand);box-shadow:inset 0 0 0 1px var(--brand);background:var(--soft);color:var(--selected)}
+.zd-metric>strong {color:inherit;font-size:2em;line-height:1.15;letter-spacing:-.05em;font-weight:625;font-variant-numeric:tabular-nums}
+.zd-metric>span {font-weight:550;color:var(--sub);font-size:.94em}
+.zd-metric[aria-pressed=true]>span {color:inherit;font-weight:650}
 .zd-metric i {height:6px;width:6px;border-radius:50%;background:currentColor}
 .zd-scroll {overflow:auto;max-width:100%;border-radius:0 0 16px 16px}
 .zd table {border-spacing:0;border-collapse:collapse;width:100%;text-align:left;font-size:.96em;min-width:600px}

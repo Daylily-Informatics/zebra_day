@@ -3,7 +3,7 @@
   "mode": "canonical",
   "spec_version": "2.0.0",
   "site": "M",
-  "registry_revision": "71913c923a378ec1c758908c1660b47d67429632",
+  "registry_revision": "31a796b44bbd9b767eea81edb41dc71e521e5556",
   "role_prefixes": {
     "generic": "ZG",
     "template": "ZX",
