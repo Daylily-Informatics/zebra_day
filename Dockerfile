@@ -11,7 +11,8 @@ ENV SETUPTOOLS_SCM_PRETEND_VERSION_FOR_ZEBRA_DAY=${SETUPTOOLS_SCM_PRETEND_VERSIO
     PYTHONUNBUFFERED=1
 
 WORKDIR /app
-RUN apt-get update \
+RUN sed -i 's|^URIs: http://|URIs: https://|' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update \
     && apt-get install -y --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY pyproject.toml uv.lock README.md ./
@@ -29,6 +30,7 @@ FROM python:${PYTHON_VERSION}-slim-bookworm AS runtime
 ADD https://www.postgresql.org/media/keys/ACCC4CF8.asc /etc/apt/keyrings/pgdg.asc
 ENV PATH="/usr/lib/postgresql/18/bin:$PATH"
 RUN chmod 0644 /etc/apt/keyrings/pgdg.asc \
+    && sed -i 's|^URIs: http://|URIs: https://|' /etc/apt/sources.list.d/debian.sources \
     && echo 'deb [signed-by=/etc/apt/keyrings/pgdg.asc,B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8] https://apt-archive.postgresql.org/pub/repos/apt bookworm-pgdg-archive main' > /etc/apt/sources.list.d/pgdg.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends fonts-dejavu-core libpq5=18.6-1.pgdg12+2 postgresql-client-18=18.6-1.pgdg12+2 \
