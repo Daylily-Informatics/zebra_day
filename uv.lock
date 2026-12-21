@@ -524,8 +524,8 @@ web = [
 
 [[package]]
 name = "daylily-tapdb"
-version = "20.0.0"
-source = { git = "https://github.com/Daylily-Informatics/daylily-tapdb.git?rev=db6daaeb3245e4e20983ddfd623f9b5ec7dc69dd#db6daaeb3245e4e20983ddfd623f9b5ec7dc69dd" }
+version = "20.0.5"
+source = { git = "https://github.com/Daylily-Informatics/daylily-tapdb.git?rev=045a5aaaca4e300c54bf64ae6617f78c173371e9#045a5aaaca4e300c54bf64ae6617f78c173371e9" }
 dependencies = [
     { name = "cli-core-yo" },
     { name = "jsonschema" },
@@ -2483,7 +2483,7 @@ requires-dist = [
     { name = "boto3", specifier = ">=1.26.0" },
     { name = "cli-core-yo", specifier = "==3.0.3" },
     { name = "daylily-auth-cognito", extras = ["cli", "web"], specifier = "==4.1.0" },
-    { name = "daylily-tapdb", git = "https://github.com/Daylily-Informatics/daylily-tapdb.git?rev=db6daaeb3245e4e20983ddfd623f9b5ec7dc69dd" },
+    { name = "daylily-tapdb", git = "https://github.com/Daylily-Informatics/daylily-tapdb.git?rev=045a5aaaca4e300c54bf64ae6617f78c173371e9" },
     { name = "fastapi", specifier = ">=0.109.0" },
     { name = "httpx" },
     { name = "ipython", specifier = ">=8.16.0" },
