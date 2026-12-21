@@ -11,11 +11,11 @@ Zebra Day 11 requires Python 3.12 or later. Install the release as a unit. Admin
 | `cli-core-yo==3.0.3` | Command registration, configuration selection and child argument forwarding |
 | `meridian-euid==2.1.0` | Identifier library shared with TapDB. The Meridian 2 wire specification remains 2.0.0. |
 | `daylily-auth-cognito[web,cli]==4.1.0` | Browser sign-in, daycog configuration and CLI administration. The CLI extra requires CLI Core 3.0.3. |
-| `daylily-tapdb==19.0.3` | Fleet records, issuance profiles, lineage and receipts |
+| [Semantic TapDB](https://github.com/Daylily-Informatics/daylily-tapdb/tree/c841ff91dcfa3afd938de5f177905b41ea979c1d) | Fleet records, issuance profiles, lineage and receipts |
 
 Upgrading the Meridian package leaves saved identifiers and printer P2 values unchanged. TapDB continues to own issuance. The [Cognito 4 migration guide](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.1.0/MIGRATING_TO_4_0_0.md) requires a fresh sign-in when leaving the 2.x browser session format.
 
-## Select the TapDB 19.0.3 target
+## Select the semantic TapDB target
 
 Move the existing fleet database with its owner and tenant policy before selecting
 the new target. Keep the same registered printers, print receipts, issuance profile
@@ -33,15 +33,21 @@ new allocations. Both profiles use specification `2.0.0` and issuer `zebra-day`.
 | Role | Site | Generic / template / lineage | Registry revision |
 | --- | --- | --- | --- |
 | DAY web | M | ZG / ZX / ZE | `31a796b44bbd9b767eea81edb41dc71e521e5556` |
-| Isolated simulator | Z | ZGX / ZTX / ZEX | `zebra-day-isolated-fixture-1` |
+| Isolated simulator | M | ZGX / ZTX / ZEX | Separate owner-assigned test revision |
 
-Use `/app/zebra_day/etc/meridian_day_profile.json` with DAY’s approved registry
-paths and production authorization for LSMC. The isolated simulator uses
-`/app/zebra_day/etc/meridian_simulator_profile.json`,
+Database scope and issuance site are independent. Keep the web database
+in domain M and the simulator database in domain Z. Both issue new IDs
+at site M. Preserve every existing identifier and the next sequence position
+for each role. Use PostgreSQL 18.6 client tools for the transition.
+
+Keep the web production grant and its existing registry. Mount the approved
+simulator policy and prefix registry read-only at
 `/app/zebra_day/etc/domain_code_registry.json` and
-`/app/zebra_day/etc/prefix_ownership_registry.json`. Its
-`meta.governance_authorization` sets `deployment_environment` to `test` and
-`reserved_for` to `Meridian Registry`. These local files contain only Z.
+`/app/zebra_day/etc/prefix_ownership_registry.json` in the worker.
+Its explicit configuration must carry the separate M assignment, LSMC
+test authorization and the owner's approved tokens for ZGX, ZTX and ZEX.
+Keep the worker stopped until these are assigned. The packaged Z fixtures
+describe historical state only. They cannot authorize new issuance.
 
 After the database owner completes the TapDB issuance transition,
 `zday tapdb prepare-templates` requests `--skip-existing`. New DAY template
@@ -76,7 +82,7 @@ Set `ZEBRA_DAY_PUBLIC_BASE_URL` to the registered HTTPS origin with no path or q
 
 | Authentication mode | Configuration and state |
 | --- | --- |
-| Hosted `external_broker` | Target `lsmc-login` and `login-gui` at **4.7.1**. Both services ship from one release and run separately from Zebra. Configure service ID `zebra-day`, login URL, callback URL, handoff exchange URL and service credential. Remove the obsolete broker logout URL. The registered callback must equal the public origin followed by `/auth/lsmc/callback`. Login consumes the one-use handoff. Zebra checks state, destination, user, roles and a bound staff child before issuing its cookie. |
+| Hosted `external_broker` | Target LSMC Login **4.12.2** and Login GUI **4.12.1**. Dayhoff pins each independently. Configure service ID `zebra-day`, login URL, callback URL, handoff exchange URL and service credential. Remove the obsolete broker logout URL. The registered callback must equal the public origin followed by `/auth/lsmc/callback`. Login consumes the one-use handoff. Zebra checks state, destination, user, roles and a bound staff child before issuing its cookie. |
 | Direct `cognito` | Supply region, pool, client ID and the bare Cognito host. Register the origin with `/auth/callback` for sign-in and `/login` for sign-out. All workers must share the same local, writable Zebra state directory on one host. SQLite holds the five-minute PKCE verifier, nonce and return path there. A callback consumes the transaction once. Hosted broker sign-in does not open this file. |
 
 The browser receives a secure, HTTP-only, host-scoped cookie with a signed identity, expiry, email, display name, groups and roles. Signed values are readable. Provider tokens and service credentials stay out of the cookie. Zebra applies the current lab grants on each request. A session lasts at most 12 hours. A [hosted operator session](hosted_operations.md#operator-sessions) expires no later than its Login child. Logout revokes that child, including any cookie copies. Direct Cognito sessions expire with the earlier verified token. Direct logout clears the browser cookie. A copied direct cookie can remain valid until expiry or signing-key rotation.

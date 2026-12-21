@@ -264,7 +264,11 @@ def _target_details(settings):
         "config_path": settings.tapdb_config_path,
         "domain_code": settings.tapdb_domain_code,
         "owner_repo_name": settings.tapdb_owner_repo_name,
-        "issuance_profile": {"mode": "canonical", "version": 1},
+        "issuance_profile": {
+            "mode": "canonical", "version": 2, "site": "M",
+            "role_prefixes": {"generic": "ZGX", "template": "ZTX", "lineage": "ZEX", "instances": {}},
+        },
+        "governance_authorization": {"reserved_for": "LSMC", "deployment_environment": "test"},
     }
 
 
@@ -549,7 +553,16 @@ def test_seed_templates_delegates_registry_and_attribution_to_tapdb(
     monkeypatch.setattr(
         "daylily_tapdb.cli.db_config.get_db_config",
         lambda **kwargs: {
-            "issuance_profile": profile.to_dict(),
+            # TapDB has already authorized the assigned revision. Only the
+            # historic simulator database scope and role sequences carry over.
+            "issuance_profile": {
+                "version": 2, "mode": "canonical", "site": "M",
+                "role_prefixes": profile.to_dict()["role_prefixes"],
+            },
+            "governance_authorization": {
+                "reserved_for": "LSMC",
+                "deployment_environment": "test" if profile_name == "simulator" else "production",
+            },
             "domain_code": site,
             "owner_repo_name": "zebra-day",
         },
@@ -607,8 +620,30 @@ def test_seed_templates_rejects_crossed_targets(monkeypatch, tmp_path, site, dom
         },
     )
     monkeypatch.setattr(tapdb, "_run_tapdb", lambda *args: pytest.fail("Unexpected seed"))
-    with pytest.raises(ValueError, match="matching M or Z site|owner does not match"):
+    with pytest.raises(ValueError, match="domain does not match|owner does not match"):
         tapdb.prepare_templates()
+
+
+def test_simulator_rejects_web_grants_web_sequences_and_historical_site(monkeypatch, tmp_path):
+    from zebra_day.issuance import template_pack
+
+    _set_xdg(monkeypatch, tmp_path, "simulation")
+    settings = ZebraDaySettings.from_context()
+    cfg = _target_details(settings)
+    assert template_pack(settings, cfg) == "tapdb_templates"
+    cfg["governance_authorization"]["deployment_environment"] = "production"
+    with pytest.raises(ValueError, match="simulator test grants"):
+        template_pack(settings, cfg)
+    cfg["governance_authorization"]["deployment_environment"] = "test"
+    cfg["issuance_profile"]["site"] = "Z"
+    with pytest.raises(ValueError, match="site M"):
+        template_pack(settings, cfg)
+    cfg["issuance_profile"]["site"] = "M"
+    cfg["issuance_profile"]["role_prefixes"] = {
+        "generic": "ZG", "template": "ZX", "lineage": "ZE", "instances": {}
+    }
+    with pytest.raises(ValueError, match="enrolled sequences"):
+        template_pack(settings, cfg)
 
 
 def test_template_lookup_uses_explicit_domain_code(monkeypatch, tmp_path):

@@ -524,8 +524,8 @@ web = [
 
 [[package]]
 name = "daylily-tapdb"
-version = "19.0.3"
-source = { registry = "https://pypi.org/simple" }
+version = "19.0.4.dev18"
+source = { git = "https://github.com/Daylily-Informatics/daylily-tapdb.git?rev=c841ff91dcfa3afd938de5f177905b41ea979c1d#c841ff91dcfa3afd938de5f177905b41ea979c1d" }
 dependencies = [
     { name = "cli-core-yo" },
     { name = "jsonschema" },
@@ -537,10 +537,6 @@ dependencies = [
     { name = "sqlalchemy" },
     { name = "typer" },
     { name = "uuid6" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/9d/bb/b8b18c1454a2bcba55bee60af901de0054fbe05c3bd35d089049c2679097/daylily_tapdb-19.0.3.tar.gz", hash = "sha256:8b366fd00c1bb34069c233442b2fbb7d1143c2cb3adbacc5148ee9ced3279ac5", size = 2174007, upload-time = "2026-12-16T09:34:48.117Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/cd/74/24311c0b18e35882d46bc4da59fd6a093bed0dfda18bf89ba6108d456946/daylily_tapdb-19.0.3-py3-none-any.whl", hash = "sha256:26cac6483985ae0c2a7557eb3cb48357154631a173286c27bbc2d7f30285f01e", size = 1140867, upload-time = "2026-12-16T09:34:40.396Z" },
 ]
 
 [[package]]
@@ -2487,7 +2483,7 @@ requires-dist = [
     { name = "boto3", specifier = ">=1.26.0" },
     { name = "cli-core-yo", specifier = "==3.0.3" },
     { name = "daylily-auth-cognito", extras = ["cli", "web"], specifier = "==4.1.0" },
-    { name = "daylily-tapdb", specifier = "==19.0.3" },
+    { name = "daylily-tapdb", git = "https://github.com/Daylily-Informatics/daylily-tapdb.git?rev=c841ff91dcfa3afd938de5f177905b41ea979c1d" },
     { name = "fastapi", specifier = ">=0.109.0" },
     { name = "httpx" },
     { name = "ipython", specifier = ">=8.16.0" },

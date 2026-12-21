@@ -4,7 +4,7 @@ Zebra Day manages networked Zebra label printers. Operators choose a lab, printe
 
 Before upgrading, [provision lab grants, registry templates and a separate simulation worker](zebra_day/docs/fleet_setup.md). This release changes how operators and API integrations get access.
 
-Current hosted deployments target LSMC Login and Login GUI **4.7.1**. See [operator sessions](zebra_day/docs/hosted_operations.md#operator-sessions) and [browser setup](zebra_day/docs/upgrade_11.md#configure-browser-sign-in) before upgrading.
+The DAY compatibility targets are LSMC Login **4.12.2** and Login GUI **4.12.1**. See [operator sessions](zebra_day/docs/hosted_operations.md#operator-sessions) and [browser setup](zebra_day/docs/upgrade_11.md#configure-browser-sign-in) before upgrading.
 
 ## What changes in 11.0.0
 

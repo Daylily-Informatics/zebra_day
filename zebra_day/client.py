@@ -21,6 +21,7 @@ from cli_core_yo.runtime import get_context
 from zebra_day import paths as xdg
 from zebra_day.fleet_access import policy
 from zebra_day.fleet_store import store
+from zebra_day.issuance import template_pack
 from zebra_day.logging_config import get_logger
 from zebra_day.printer_protocol import (
     build_zpl,
@@ -106,9 +107,14 @@ def _timestamp_slug() -> str:
 
 def _declared_dependency_version(dependency_name: str) -> str:
     for dependency in requires("zebra-day") or []:
-        name, separator, pin = dependency.partition("==")
-        if separator and name.partition("[")[0] == dependency_name:
-            return pin
+        if dependency_name == "daylily-tapdb":
+            name, separator, source = dependency.partition("@")
+            if separator and name.strip() == dependency_name:
+                return source.strip()
+        else:
+            name, separator, pin = dependency.partition("==")
+            if separator and name.partition("[")[0] == dependency_name:
+                return pin
     raise RuntimeError(f"Missing pinned dependency: {dependency_name}")
 
 
@@ -120,7 +126,7 @@ def _tapdb_import(module_name: str):
         return importlib.import_module(module_name)
     except ImportError as exc:
         raise ImportError(
-            f"daylily-tapdb=={_DAYLILY_TAPDB_VERSION} is required for this zebra_day installation"
+            f"daylily-tapdb @ {_DAYLILY_TAPDB_VERSION} is required for this zebra_day installation"
         ) from exc
 
 
@@ -311,10 +317,7 @@ class TapDBFleetRepository(RecoveryRepository):
                 "Zebra Day TapDB target must explicitly declare tenant_id, "
                 "additional_tenant_ids, and allow_global_claims"
             )
-        if cfg["domain_code"] != self.settings.tapdb_domain_code:
-            raise RuntimeError("Zebra Day TapDB target domain does not match service settings")
-        if cfg["owner_repo_name"] != self.settings.tapdb_owner_repo_name:
-            raise RuntimeError("Zebra Day TapDB target owner does not match service settings")
+        template_pack(self.settings, cfg)
         self.database_identity = (cfg["database"], cfg["user"])
         db_hostname = f"{cfg['host']}:{cfg['port']}"
         connection_engine_type = str(cfg["engine_type"])

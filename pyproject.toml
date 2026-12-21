@@ -39,7 +39,7 @@ dependencies = [
     "cli-core-yo==3.0.3",
     "meridian-euid==2.1.0",
     "daylily-auth-cognito[web,cli]==4.1.0",
-    "daylily-tapdb==19.0.3",
+    "daylily-tapdb @ git+https://github.com/Daylily-Informatics/daylily-tapdb.git@c841ff91dcfa3afd938de5f177905b41ea979c1d",
     "typer>=0.21.0,<0.22.0",
     "rich>=14.0.0,<15.0.0",
     "pillow>=10.0.0",

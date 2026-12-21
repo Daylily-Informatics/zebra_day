@@ -12,6 +12,7 @@ from cli_core_yo import ccyo_out
 from cli_core_yo.runtime import get_context
 
 from zebra_day.cli._commands import FORWARD, REQUIRED_MUTATING, register_group_commands
+from zebra_day.issuance import template_pack
 from zebra_day.settings import ZebraDaySettings
 
 if TYPE_CHECKING:
@@ -159,7 +160,7 @@ def db_passthrough(
 
 
 def prepare_templates() -> None:
-    """Insert missing templates for the configured issuance site, retaining existing rows."""
+    """Insert missing templates for the selected database role, retaining existing rows."""
     from daylily_tapdb.cli.db_config import get_db_config
 
     settings = ZebraDaySettings.from_context()
@@ -168,13 +169,7 @@ def prepare_templates() -> None:
         client_id=settings.tapdb_client_id,
         database_name=settings.tapdb_database_name,
     )
-    site = cfg["issuance_profile"].get("site")
-    packs = {"M": "tapdb_day_templates", "Z": "tapdb_templates"}
-    if site not in packs or site != settings.tapdb_domain_code or site != cfg["domain_code"]:
-        raise ValueError("Zebra Day template preparation requires the matching M or Z site")
-    if cfg["owner_repo_name"] != settings.tapdb_owner_repo_name:
-        raise ValueError("Zebra Day TapDB target owner does not match service settings")
-    pack = Path(__file__).resolve().parents[1] / "etc" / packs[site]
+    pack = Path(__file__).resolve().parents[1] / "etc" / template_pack(settings, cfg)
     if not (pack / "zebra_day" / "templates.json").is_file():
         raise FileNotFoundError(f"Zebra Day TapDB template pack is missing: {pack}")
     _run_tapdb(

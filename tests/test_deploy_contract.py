@@ -83,7 +83,7 @@ def test_pyproject_owns_python_dependencies_and_console_scripts() -> None:
     assert "cli-core-yo==3.0.3" in dependencies
     assert "meridian-euid==2.1.0" in dependencies
     assert "daylily-auth-cognito[web,cli]==4.1.0" in dependencies
-    assert "daylily-tapdb==19.0.3" in dependencies
+    assert "daylily-tapdb @ git+https://github.com/Daylily-Informatics/daylily-tapdb.git@c841ff91dcfa3afd938de5f177905b41ea979c1d" in dependencies
     assert "boto3>=1.26.0" in dependencies
     assert "awscli" in dependencies
     assert "bandit[toml]>=1.8.0" in dependencies
