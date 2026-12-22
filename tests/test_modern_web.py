@@ -498,8 +498,7 @@ def test_config_page_redacts_secrets_and_admin_footer_contains_git_metadata(monk
     assert app.state.settings.session_secret_key not in config_response.text
     assert "LSMC Login target" in admin_response.text
     assert "Login GUI target" in admin_response.text
-    assert "4.12.2" in admin_response.text
-    assert "4.12.1" in admin_response.text
+    assert admin_response.text.count("4.14.0") >= 2
     assert "internal-secret-token" not in config_response.text
     assert "configured" in config_response.text
     assert "Active Config Path" in config_response.text
