@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from zebra_day import device_metadata, hardware
 from zebra_day.printer_protocol import probe_targets
@@ -12,9 +12,17 @@ from zebra_day.printer_protocol import probe_targets
 log = logging.getLogger(__name__)
 
 
-def register_replies(client, lab, replies, *, scope, cancelled=lambda: False):
-    from zebra_day.client import PrinterRecord
+@dataclass(frozen=True)
+class _Probe:
+    """A serial response has no registered identity yet."""
 
+    lab: str
+    ip_address: str
+    serial: str
+    euid: str = ""
+
+
+def register_replies(client, lab, replies, *, scope, cancelled=lambda: False):
     known = [p for p in client.repository.list_printers() if p.lab in scope]
     counts = Counter(r["serial"].casefold() for r in replies if r["serial"])
     flagged = set()
@@ -74,9 +82,7 @@ def register_replies(client, lab, replies, *, scope, cancelled=lambda: False):
             )
             continue
         try:
-            probe = PrinterRecord(
-                printer_id="", lab=lab, ip_address=reply["ip_address"], serial=reply["serial"]
-            )
+            probe = _Probe(lab=lab, ip_address=reply["ip_address"], serial=reply["serial"])
             fields = device_metadata.read(probe)["fields"]
             result["markers"] = fields
             marker = fields["zebra_euid"]
@@ -178,6 +184,11 @@ def scan_lab(client, lab, groups=None):
 def activate(client, lab, selection):
     from daylily_tapdb.revisions import RevisionConflict
 
+    return activate_drafts(client, lab, selection, conflict_type=RevisionConflict)
+
+
+def activate_drafts(client, lab, selection, *, conflict_type):
+    """Use the supplied fleet's revision conflict type for each selected draft."""
     results = []
     for item in selection:
         try:
@@ -201,6 +212,6 @@ def activate(client, lab, selection):
                 )
             )
             results.append({"euid": updated.euid, "status": updated.status})
-        except (ValueError, RevisionConflict) as error:
+        except (ValueError, conflict_type) as error:
             results.append({"euid": item["euid"], "status": "review", "reason": str(error)})
     return results

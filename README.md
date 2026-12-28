@@ -2,7 +2,9 @@
 
 Zebra Day manages networked Zebra label printers. Operators choose a lab, printer and label in a browser. Applications can submit the same job over HTTPS. The service resolves the printer from its TapDB record, sends ZPL over TCP port 9100 and returns a job receipt.
 
-Before upgrading, [provision lab grants, registry templates and a separate simulation worker](zebra_day/docs/fleet_setup.md). This release changes how operators and API integrations get access.
+Before upgrading, [provision lab grants and the live fleet’s registry templates](zebra_day/docs/fleet_setup.md).
+
+**Simulated printers** run in a separate, optional [in-memory worker](zebra_day/docs/fleet_setup.md#isolated-simulation). In **Discovery → Simulated printers**, a scan gives each identified virtual device a session handle. The worker uses no TapDB, issues no EUIDs and has no route to physical printers. Stopping the session or restarting the worker discards its drafts, settings snapshots and label captures. The web service still needs its live fleet configuration and TapDB access. See the [simulator walkthrough](zebra_day/docs/zebra_day_ui_guide.md#explore-without-office-printers) and [simulation API](zebra_day/docs/programatic_guide.md#simulate-printers).
 
 The DAY compatibility targets are LSMC Login **4.14.0** and Login GUI **4.14.0**. See [operator sessions](zebra_day/docs/hosted_operations.md#operator-sessions) and [browser setup](zebra_day/docs/upgrade_11.md#configure-browser-sign-in) before upgrading.
 
@@ -14,7 +16,7 @@ The DAY compatibility targets are LSMC Login **4.14.0** and Login GUI **4.14.0**
 * **Labels** shows the size, density, sample rendering and revision before copying a public design into the private library. Each lab activates its own version.
 * **Print** retains the original request ID if the response is lost. **Admin** shows installed versions beside package pins.
 
-Read the [upgrade guide](https://github.com/Daylily-Informatics/zebra_day/blob/11.0.0/zebra_day/docs/upgrade_11.md) before starting an existing deployment with this release.
+Read the [upgrade guide](zebra_day/docs/upgrade_11.md) before starting an existing deployment with this release.
 
 ## Print through an existing service
 
@@ -38,10 +40,10 @@ Use `ZebraDayApiClient` for a remote deployment. The service administrator suppl
 
 | I want to… | Guide |
 | --- | --- |
-| Configure lab access, simulation, monitoring and Kahlo | [Fleet setup](https://github.com/Daylily-Informatics/zebra_day/blob/11.0.0/zebra_day/docs/fleet_setup.md) |
-| Find or simulate printers, design and activate labels, submit a job | [Operator’s guide](https://github.com/Daylily-Informatics/zebra_day/blob/11.0.0/zebra_day/docs/zebra_day_ui_guide.md) |
-| Submit one job, handle a timeout, or edit a record using its revision | [Python and HTTP API guide](https://github.com/Daylily-Informatics/zebra_day/blob/11.0.0/zebra_day/docs/programatic_guide.md) |
-| Understand the hosted architecture, persistence, network routing and local CLI | [Running Zebra Day](https://github.com/Daylily-Informatics/zebra_day/blob/11.0.0/zebra_day/docs/hosted_operations.md) |
+| Configure lab access, simulation, monitoring and Kahlo | [Fleet setup](zebra_day/docs/fleet_setup.md) |
+| Find or simulate printers, design and activate labels, submit a job | [Operator’s guide](zebra_day/docs/zebra_day_ui_guide.md) |
+| Submit one job, handle a timeout, or edit a record using its revision | [Python and HTTP API guide](zebra_day/docs/programatic_guide.md) |
+| Understand the hosted architecture, persistence, network routing and local CLI | [Running Zebra Day](zebra_day/docs/hosted_operations.md) |
 | Read loaded media, capture working settings and recover a printer by serial | [Printer and media guide](https://github.com/Daylily-Informatics/zebra_day/blob/11.0.0/zebra_day/docs/hardware_config_guide.md) |
 
 The installed guides are available through `importlib.resources.files("zebra_day").joinpath("docs")`. Historical design notes are indexed separately in the [repository documentation](https://github.com/Daylily-Informatics/zebra_day/blob/11.0.0/docs/README.md).

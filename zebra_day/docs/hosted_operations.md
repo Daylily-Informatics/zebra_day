@@ -1,6 +1,6 @@
 # Running Zebra Day
 
-For 11.0.0, [configure the fleet registry, lab access, simulation and observability](fleet_setup.md) before changing the deployed application. Treat live and simulation credentials as separate deployment inputs.
+[Configure the fleet registry, lab access and observability](fleet_setup.md) before changing the deployed application. The optional [web simulator](fleet_setup.md#isolated-simulation) runs in a separate loopback-only worker. Share its private Unix socket with the web service. Give the worker no database credentials or fleet network access. All virtual devices and their settings live in memory until the session stops or the worker exits.
 
 A hosted print has three dependencies. The caller reaches Zebra Day over HTTPS, Zebra Day reads and writes its fleet and jobs in TapDB, and the process sending ZPL has a network route to the printer. Each dependency answers a different operational question.
 

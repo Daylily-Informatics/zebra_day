@@ -19,39 +19,32 @@ Upgrading the Meridian package leaves saved identifiers and printer P2 values un
 
 Move the existing fleet database with its owner and tenant policy before selecting
 the new target. Keep the same registered printers, print receipts, issuance profile
-and observation grants. Give the web service and simulation worker **separate
-databases and separate logins**. The worker rejects a shared database or
-login. Keep its nonproduction configuration isolated from the live fleet
-and connect the two roles through their private Unix socket. Switching the
-viewer alone requires no printer operations.
+and observation grants. Switching the viewer alone requires no printer operations.
+
+For [web simulation](fleet_setup.md#isolated-simulation), run the matching worker
+with its private Unix socket and loopback network only. Omit the former
+`--deployment` argument, database settings, registry mounts and credentials.
+The worker keeps virtual devices, handles, snapshots and captures in session
+memory. A worker restart ends all sessions. The worker leaves any former
+simulation database untouched and issues no EUIDs.
 
 ### Meridian 2 issuance
 
 Select the approved version 2 canonical profile in `meta.issuance_profile` for
-new allocations. Both profiles use specification `2.0.0` and issuer `zebra-day`.
+new fleet allocations. The web service uses specification `2.0.0` and issuer `zebra-day`.
 
 | Role | Site | Generic / template / lineage | Registry revision |
 | --- | --- | --- | --- |
 | DAY web | M | ZG / ZX / ZE | `31a796b44bbd9b767eea81edb41dc71e521e5556` |
-| Isolated simulator | M | ZGX / ZTX / ZEX | Separate owner-assigned test revision |
 
 Database scope and issuance site are independent. Keep the web database
-in domain M and the simulator database in domain Z. Both issue new IDs
-at site M. Preserve every existing identifier and the next sequence position
-for each role. Use PostgreSQL 18.6 client tools for the transition.
-
-Keep the web production grant and its existing registry. Mount the approved
-simulator policy and prefix registry read-only at
-`/app/zebra_day/etc/domain_code_registry.json` and
-`/app/zebra_day/etc/prefix_ownership_registry.json` in the worker.
-Its explicit configuration must carry the separate M assignment, LSMC
-test authorization and the owner's approved tokens for ZGX, ZTX and ZEX.
-Keep the worker stopped until these are assigned. The packaged Z fixtures
-describe historical state only. They cannot authorize new issuance.
+in domain M, its production grant and its existing registry. The web service
+issues new IDs at site M. Preserve every existing identifier and the next
+sequence position for each role. Use PostgreSQL 18.6 client tools for the transition.
 
 After the database owner completes the TapDB issuance transition,
 `zday tapdb prepare-templates` requests `--skip-existing`. New DAY template
-definitions declare ZG and new simulator definitions declare ZGX. Stored
+definitions declare ZG. Stored
 template roots, issued identifiers, printer P2 values and receipts retain
 their original bindings.
 
@@ -94,7 +87,7 @@ The browser receives a secure, HTTP-only, host-scoped cookie with a signed ident
 1. Choose the deployment code and the absolute path of its service YAML. For a source checkout, source the activation script with the deployment name. It sets `ZEBRA_DAY_DEPLOYMENT_CODE`. A server sets it explicitly. An active Conda environment alone cannot select a deployment. Clear inconsistent `DEPLOYMENT_CODE` and `LSMC_DEPLOYMENT_CODE` values.
 2. Set `ZEBRA_DAY_CONFIG_PATH`. The CLI also accepts a root `--config` argument for a single invocation. Its selected file follows the command into a GUI process. The YAML field `service.deployment_code` must match the selected code.
 3. For a new installation, use `zday config init` once. Supply absolute paths for `tapdb.config_path`, `tapdb.domain_registry_path` and `tapdb.prefix_ownership_registry_path`. The template leaves these fields blank. Use the namespace, schema, tenant policy and database provisioned by the deployment owner. Existing services should edit their own configuration in place.
-4. Follow [Fleet setup](fleet_setup.md) to register the lab, assign the existing identities, install the registry definitions and provide site monitoring settings. Keep the existing printer EUIDs, records and history. A simulated fleet requires a separate worker and database.
+4. Follow [Fleet setup](fleet_setup.md) to register the lab, assign the existing identities, install the registry definitions and provide site monitoring settings. Keep the existing printer EUIDs, records and history. Configure the separate in-memory worker only if web simulation is needed.
 
 ```bash
 source "$ZEBRA_SOURCE/activate" "$DEPLOYMENT_CODE"
@@ -125,7 +118,7 @@ zday --attribution "$ACTOR_FILE" tapdb bootstrap local --no-gui
 zday --attribution "$ACTOR_FILE" tapdb prepare-templates
 ```
 
-Use the operator's real values for the variables above. `ACTOR_FILE` names an absolute path to the attribution file. `ISSUANCE_PROFILE` and `GOVERNANCE_AUTHORIZATION` contain the approved JSON objects. Provision a simulator independently. Keep its database and credentials separate from the live fleet.
+Use the operator's real values for the variables above. `ACTOR_FILE` names an absolute path to the attribution file. `ISSUANCE_PROFILE` and `GOVERNANCE_AUTHORIZATION` contain the approved JSON objects. These steps apply only to the fleet database.
 
 ## Existing integrations
 

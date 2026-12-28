@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import argparse
 import os
+import socket
+import stat
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict
 from pathlib import Path
 from threading import Event, RLock
@@ -13,10 +15,10 @@ from typing import Literal
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
-from zebra_day.client import ZebraDayClient, attribution_scope
-from zebra_day.discovery import activate, scan
+from zebra_day.discovery import activate_drafts, scan
+from zebra_day.simulation_fleet import SimulationFleet
 from zebra_day.simulator import PrinterProfile, SimulatedPrinter
 
 
@@ -78,13 +80,57 @@ class Control(BaseModel):
     snapshot: str = ""
 
 
+class Actor(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    issuer: str = Field(min_length=1)
+    subject: str = Field(min_length=1)
+
+
+class PrivateLabel(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    name: str
+    label: str
+    revision: int = Field(gt=0)
+    width: float = Field(gt=0)
+    height: float = Field(gt=0)
+    density: Literal[8, 12, 24]
+    activation: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class Envelope(BaseModel):
+    """The authorized web service supplies the caller and resolves private artwork."""
+
+    model_config = ConfigDict(extra="forbid")
+    actor: Actor
+    lab: str = Field(min_length=1)
+    admin: StrictBool
+    command: Control
+    private_job: PrivateLabel | None = None
+
+    @model_validator(mode="after")
+    def bind_artwork(self):
+        command, artwork = self.command, self.private_job
+        if not command.design and artwork is None:
+            return self
+        if (
+            command.action not in {"preview", "capture"}
+            or not command.design
+            or artwork is None
+            or artwork.name != command.design
+            or artwork.density != command.density
+        ):
+            raise ValueError("Select the authorized private design for this virtual printhead")
+        return self
+
+
 class Session:
-    def __init__(self, client, owner, lab, command):
+    def __init__(self, owner, lab, command):
         if not command.profiles:
             raise ValueError("Add at least one simulated printer")
         self.key = uuid4().hex
         self.lab = "simulation_" + self.key
-        self.client, self.owner, self.origin = client, owner, lab
+        self.client = SimulationFleet()
+        self.owner, self.origin = owner, lab
         self.devices = []
         self.lock = RLock()
         self.cancel = Event()
@@ -104,7 +150,9 @@ class Session:
                 if self.scenario == "unsupported":
                     profile.location = profile.aquarium_id = profile.zebra_euid = None
                 self.devices.append(self.listen(i + 1, profile))
-            client.repository.upsert_lab(self.lab, {"display_name": "Simulation " + self.key[:8]})
+            self.client.repository.upsert_lab(
+                self.lab, {"display_name": "Simulation " + self.key[:8]}
+            )
         except Exception:
             self.close()
             raise
@@ -177,8 +225,11 @@ class Session:
                 }
                 if any(item.euid not in verified for item in command.selected):
                     raise ValueError("Scan the simulated fleet and choose a verified draft")
-                data["activation"] = activate(
-                    self.client, self.lab, [x.model_dump() for x in command.selected]
+                data["activation"] = activate_drafts(
+                    self.client,
+                    self.lab,
+                    [x.model_dump() for x in command.selected],
+                    conflict_type=ValueError,
                 )
             elif action not in {"start", "status"}:
                 if command.device >= len(self.devices):
@@ -334,6 +385,9 @@ class Session:
                             data["captured"] = captured["label"]
             from zebra_day.label_library import catalogue
 
+            printers = self.client.repository.list_printers(self.lab)
+            # The wire field euid contains only this session's virtual printer handle.
+            handles = {(p.ip_address, p.serial): p.euid for p in printers}
             data.update(
                 report=self.report,
                 captures=self.captures,
@@ -341,19 +395,18 @@ class Session:
                 devices=[
                     {
                         "address": dev.host,
+                        "handle": handles.get((dev.host, dev.profile.serial)),
                         "profile": asdict(dev.profile),
                         "observation": self.observations.get(dev.host),
                     }
                     for dev in self.devices
                 ],
-                printers=[p.to_payload() for p in self.client.repository.list_printers(self.lab)],
+                printers=[p.to_payload() for p in printers],
             )
             return data
 
 
-def build_worker(client):
-    from daylily_tapdb.security_context import Attribution
-
+def build_worker():
     sessions = {}
     guard = RLock()
 
@@ -364,56 +417,79 @@ def build_worker(client):
         finally:
             for session in list(sessions.values()):
                 session.close()
+            sessions.clear()
 
     app = FastAPI(lifespan=lifecycle, docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.post("/control")
-    def control(payload: dict):
-        actor = Attribution(**payload["actor"])
-        command = Control.model_validate(payload["command"])
-        owner = (actor.actor_issuer, actor.actor_subject)
-        lab = payload["lab"]
-        if (
-            client.settings.deployment_is_production
-            or client.repository.database_identity[0] == payload["database"][0]
-            or client.repository.database_identity[1] == payload["database"][1]
-        ):
-            raise HTTPException(409, "A separate nonproduction database and login are required")
-        with attribution_scope(actor):
-            try:
-                with guard:
-                    if command.action == "list":
-                        return {
-                            "sessions": [
-                                s.summary()
-                                for s in sessions.values()
-                                if s.origin == lab and (s.owner == owner or payload["admin"])
-                            ]
-                        }
-                    if command.action == "start":
-                        target = Session(client, owner, lab, command)
-                        sessions[target.key] = target
-                    else:
-                        target = sessions.get(command.session)
-                        if (
-                            target is None
-                            or lab != target.origin
-                            or (
-                                target.owner != owner
-                                and not (payload["admin"] and command.action == "stop")
-                            )
-                        ):
-                            raise HTTPException(404, "Session unavailable")
-                    if command.action == "stop":
-                        sessions.pop(target.key)
+    def control(payload: Envelope):
+        command = payload.command
+        owner = (payload.actor.issuer, payload.actor.subject)
+        lab = payload.lab
+        try:
+            with guard:
+                if command.action == "list":
+                    return {
+                        "sessions": [
+                            {**s.summary(), "can_reopen": s.owner == owner}
+                            for s in sessions.values()
+                            if s.origin == lab and (s.owner == owner or payload.admin)
+                        ]
+                    }
+                if command.action == "start":
+                    target = Session(owner, lab, command)
+                    sessions[target.key] = target
+                else:
+                    target = sessions.get(command.session)
+                    if (
+                        target is None
+                        or lab != target.origin
+                        or (
+                            target.owner != owner
+                            and not (payload.admin and command.action == "stop")
+                        )
+                    ):
+                        raise HTTPException(404, "Session unavailable")
                 if command.action == "stop":
-                    target.close()
-                    return {"state": "stopped"}
-                return target.run(command, payload.get("private_job"))
-            except (ValueError, OSError, KeyError) as error:
-                raise HTTPException(409, str(error)) from error
+                    sessions.pop(target.key)
+            if command.action == "stop":
+                target.close()
+                return {"state": "stopped"}
+            private_job = payload.private_job.model_dump() if payload.private_job else None
+            return target.run(command, private_job)
+        except (ValueError, OSError, KeyError) as error:
+            raise HTTPException(409, str(error)) from error
 
     return app
+
+
+@contextmanager
+def private_listener(path: Path):
+    """Keep the control socket private, including during restarts after a worker exit."""
+    import fcntl
+
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        # The only writer owns this directory for the lifetime of the listener.
+        fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            pass
+        else:
+            if not stat.S_ISSOCK(mode):
+                raise ValueError("Simulator socket path is occupied by a non-socket")
+            path.unlink()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+            listener.bind(str(path))
+            try:
+                os.chmod(path, 0o600)
+                listener.listen()
+                yield listener
+            finally:
+                path.unlink(missing_ok=True)
+    finally:
+        os.close(directory)
 
 
 def main():
@@ -421,17 +497,14 @@ def main():
 
     parser = argparse.ArgumentParser(description="Isolated Zebra Day printer simulator")
     parser.add_argument("--socket", type=Path, required=True)
-    parser.add_argument("--deployment", required=True)
     args = parser.parse_args()
     if not args.socket.is_absolute():
         parser.error("Use an absolute private socket path")
+    if os.geteuid() != 1000 or {name for _, name in socket.if_nameindex()} != {"lo"}:
+        parser.error("Run as UID 1000 with only the loopback network interface")
     os.umask(0o077)
-    client = ZebraDayClient.from_context(args.deployment)
-    if client.settings.fleet is not None:
-        parser.error("The simulator deployment must not configure live fleet access")
-    if client.settings.deployment_is_production:
-        parser.error("Use a dedicated nonproduction deployment")
-    uvicorn.run(build_worker(client), uds=str(args.socket), workers=1)
+    with private_listener(args.socket) as listener:
+        uvicorn.Server(uvicorn.Config(build_worker())).run(sockets=[listener])
 
 
 if __name__ == "__main__":

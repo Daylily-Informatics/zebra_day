@@ -70,6 +70,31 @@ All paths below are relative to `/api/v1/fleet/{lab}`. Use a principal with the 
 | `GET /labels` | List visible versions and public entries. Designers also see `review` for packaged ZPL files requiring review. |
 | `POST /labels/import` with `{"key":"tube-id","revision":1,"activate":false}` | Save the displayed public revision as a private draft. Include `previous` with the latest private edition ID for an update. A revision conflict returns 409. Activation requires the lab’s grant. |
 
+## Simulate printers
+
+Use `POST /api/v1/fleet/{lab}/simulation` for every action in **Discovery → Simulated printers**. The service enforces the lab’s `simulate` grant. A separate [worker](fleet_setup.md#isolated-simulation) holds the session in memory. No TapDB records, printer EUIDs, persistent backups or physical jobs are created by the worker.
+
+Start one virtual printer with this JSON body.
+
+```json
+{"action":"start","profiles":[{"model":"ZD421","density":8,"state":"ready"}]}
+```
+
+Keep the returned `session` value. Send it with each subsequent action for that session using the same issuer, subject and lab. Use the device’s zero-based index in `devices` for `device`. Each identified printer has a separate `devices[].handle` for this session. The value is null until identified.
+
+| Action | Inputs and result |
+| --- | --- |
+| `list`, `status` | List accessible sessions without a session key. Use `status` with the chosen session to reopen it when `can_reopen` is true. Managers with simulation access can also list and stop other sessions in that lab. |
+| `scan`, `cancel` | Scan the virtual addresses or request cancellation of a running scan. Review the per-device outcomes in `report.results`. |
+| `activate` | Select a verified draft from `printers`. For each `selected` entry, put the draft’s session handle in `euid` and its `record_revision` in `revision`. Supply the desired `name` and `location`. |
+| `refresh`, `change`, `move` | Supply `device`. Read its state, change it with one entry in `profiles`, or move it to another worker-assigned address. Scan again after a move. |
+| `assign`, `reset`, `conflict` | Supply `device` to set its virtual P2 marker, clear metadata or copy a different virtual device’s handle. The profile field `zebra_euid` carries this temporary marker. |
+| `backup`, `configurations`, `compare`, `restore` | Use `device` to capture settings or list the session’s snapshots. Send the chosen `configuration_euid` handle as `snapshot` with that same device to compare or restore supported settings. |
+| `preview`, `capture` | Use `device` and a public `sample` key from `examples`. For a private label, supply `design`, `density` and synthetic `values` with view and print grants. Repeat the inputs with `preview_id` to capture that preview. For a one-off ZPL capture, supply `device` and `label`. |
+| `stop` | End the session and discard all its state. Restarting the worker ends every session. |
+
+Use these handles only inside the originating simulation session. For a physical printer, [select its issued ID](#select-an-issued-printer-id) from the live fleet.
+
 ## Print receipts and retries
 
 Zebra Day claims the request in TapDB before sending. The returned `job_id` is the request UUID. `job_euid` is the separately issued TapDB job identifier. For one request with several copies, one receipt covers all socket writes.

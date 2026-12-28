@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import re
 import tempfile
 from pathlib import Path
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 
 from zebra_day import label_library as labels
@@ -171,13 +171,12 @@ def control(request: Request, lab: str, body: Control):
     path = access.fleet.simulator_socket
     if not path:
         raise HTTPException(503, "No isolated simulation worker configured")
-    # The browser cannot choose the actor, transport, database or lab namespace.
+    # Only web policy determines the caller, lab and management permission.
     payload = {
-        "actor": jsonable_encoder(access.actor),
+        "actor": {"issuer": access.actor.actor_issuer, "subject": access.actor.actor_subject},
         "lab": lab,
         "admin": access.allows(lab, "manage"),
-        "database": service.repository.database_identity,
-        "command": body.model_dump(),
+        "command": body.model_dump(exclude={"values"}),
     }
     if body.design:
         if body.action not in {"preview", "capture"} or not body.density:
@@ -194,7 +193,8 @@ def control(request: Request, lab: str, body: Control):
             "width": version["width"],
             "height": version["height"],
             "density": version["density"],
-            "activation": version["activation"],
+            # Invalidate an old preview on reactivation without sending a registry ID.
+            "activation": hashlib.sha256(version["activation"].encode("utf-8")).hexdigest(),
         }
     try:
         with httpx.Client(transport=httpx.HTTPTransport(uds=path), timeout=None) as rpc:

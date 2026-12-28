@@ -1,6 +1,6 @@
 # Provision Zebra Day fleet management
 
-This release changes access and storage. Keep the prior application and its configuration together until the deployment owner has supplied the new grants, template pack and isolated worker. No simulator or periodic task starts with the web app.
+Keep the prior application and its configuration together until the deployment owner has supplied the live fleet grants and template pack. Simulation is optional. No simulator or periodic task starts with the web app.
 
 ```mermaid
 flowchart LR
@@ -9,7 +9,7 @@ flowchart LR
     Zebra --> Registry[(Fleet TapDB)]
     Zebra -->|Private Unix socket| Worker[Simulator worker]
     Worker -->|Private loopback| Virtual[Virtual printers]
-    Worker --> Separate[(Simulation TapDB)]
+    Worker --> Sessions[Session memory]
     Collector[Optional collector] --> Physical
     Collector --> Registry
     Kahlo -->|Scoped health| Zebra
@@ -17,7 +17,7 @@ flowchart LR
 
 ## Provision the registry and scope
 
-Follow [TapDB ownership and upgrade](upgrade_11.md#tapdb-ownership-and-upgrade) first. Use the installed `zday tapdb prepare-templates` operation for each dedicated database with its own approved configuration and attribution. The package's fleet records require the matching TapDB template pack. Keep the existing domain, tenant controls and issuance registry. Load the same pack in the simulation deployment. No application startup action creates, resets or deletes databases.
+Follow [TapDB ownership and upgrade](upgrade_11.md#tapdb-ownership-and-upgrade) first. Use the installed `zday tapdb prepare-templates` operation for the live fleet database with its approved configuration and attribution. The package's fleet records require the matching TapDB template pack. Keep the existing domain, tenant controls and issuance registry. No application startup action creates, resets or deletes databases.
 
 Add a `fleet` section to the service YAML used by the web service, CLI and collector. The following is illustrative. Use actual organization and site identifiers, authorized addresses and stable identity claims supplied by the deployment owner.
 
@@ -103,15 +103,17 @@ A new public contribution uses the reviewed export's `art` object, a maintainer-
 
 ## Isolated simulation
 
-Use a dedicated nonproduction deployment and OS process. Its service YAML must omit the live `fleet` section. The worker requires its own physical database name and database user. Set its own absolute `ZEBRA_DAY_CONFIG_PATH` in its environment. Give the application no simulator DB password and the worker no production credentials. Provision a Linux network namespace with loopback and access only to the simulation database. Do not publish printer ports. Virtual ZPL and HTTP listeners bind to distinct loopback addresses on ports 9100 and 18080.
+The web service authenticates the operator, checks the lab’s `simulate` grant and forwards the authorized action over a private Unix socket. The worker keeps each session in memory. It uses no TapDB database, issuance profile, registry files, deployment YAML or credentials. The web service retains its own configuration and resolves any authorized private label before sending the rendered example to the worker.
 
-Create a private socket directory accessible only to the application and worker. Mount only that directory between them. In the worker environment the foreground entry point is
+1. Set `fleet.simulator_socket` in the web service YAML. Share only its private socket directory with the worker. Restrict access to the trusted web service and worker. Both must have access as the socket owner because the socket mode is `0600`.
+2. Run one worker per socket in a separate Linux network namespace with loopback only. Virtual devices listen on private loopback addresses for ZPL on port 9100 and HTTP on port 18080. Leave both ports unpublished.
+3. Start the foreground worker using the socket configured above.
 
 ```bash
-python -m zebra_day.simulation --deployment simulation --socket /run/zebra-simulation/control.sock
+python -m zebra_day.simulation --socket /run/zebra-simulation/control.sock
 ```
 
-Use one worker per socket. Session ownership survives web requests and page reloads. Exiting the worker closes sockets. A restarted worker requires a new session. Operators cannot choose arbitrary IPs in the simulation panel. Restrict the Unix socket directory to trusted processes because the worker accepts the web service's attribution there.
+The same account and lab can [reopen the running session](zebra_day_ui_guide.md#explore-without-office-printers) across page reloads. The worker assigns the addresses. Session handles and virtual P2 markers have no meaning in the live fleet. Stopping a session closes its listeners and discards all drafts, readings, settings snapshots and captures. Restarting the worker ends every session. No EUIDs or restorable backups are created. Keep any former simulation database under its existing retention policy. The worker never opens or migrates it.
 
 ## Monitoring and Kahlo
 

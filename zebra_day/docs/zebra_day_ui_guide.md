@@ -40,15 +40,16 @@ Metadata edits, calibration and restore also keep the operation ID. Check the ac
 
 ## Explore without office printers
 
-Open **Discovery → Simulated printers**. A separate worker and database are required. A failed live scan never enables simulation automatically.
+In a registered lab with view and simulation access, open **Discovery → Simulated printers**. This uses a [separate worker](fleet_setup.md#isolated-simulation). The worker creates no TapDB records, issues no EUIDs and sends no physical print jobs. A failed live scan never switches to simulation.
 
-* Choose **Mixed fleet** and select **Start printers**. The initial scenario has two respondents, one reporting media out, and one silent device. Starting creates listeners. Select **Scan** to identify devices and save drafts.
-* Activate one or both drafts. Edit the silent device to make it ready. Use **Move IP** on a known printer. Scan again. The moved printer keeps its ID and the newly reachable one gets its own draft.
-* **Actions** reads a virtual device, assigns its issued P2, clears its metadata, supplies a conflicting simulated P2 or captures ZPL locally. The copy of P2 always comes from that simulation registry. The reused-address scenario replaces the first chassis between scans.
-* **Actions → Preview public example** renders synthetic data for the selected virtual head. Capture the preview to see its source, public revision and simulated printer ID in the session. Captures disappear when the session ends.
-* To preview a private design, activate a version in the selected lab first. Choose the active design and enter synthetic field values. The capture uses the selected virtual printhead. A change in the active version requires another preview.
-* Save a virtual configuration, change sensing or thermal settings, then open recovery. Compare saved and reported values. Confirm the supported settings to restore. Width and feed length are observations. A simulated send records what the worker sent.
-* Reopen a running session from the same lab. **Stop session** closes its listeners. Each new session uses an empty registry namespace. Historical records remain in the dedicated database. Nothing from simulation appears in the live print chooser or Kahlo.
+1. Choose **Mixed fleet**, then **Start printers** and **Scan**. Two printers should reply, one reporting media out. The third stays silent. The scan creates temporary drafts. Each identified device gets a **Session handle**.
+2. Activate one or both drafts. Edit the silent device to make it ready. Select **Move IP** for a known printer and scan again. The moved device keeps its handle within this session. The newly reachable one gets a draft.
+3. Open **Actions** to read a device, set its virtual P2 marker to its own handle, clear its metadata or copy another device’s handle to try a conflict. Compare the **Session handle** and **P2 marker** columns. The **Reused address** scenario changes the first chassis between scans.
+4. On a responding active device, choose **Actions → Preview public example**. Choose **Capture in simulation** to keep its ZPL, public revision and device handle in the running session. To preview an active private design, use a lab where you have view and print access. Enter synthetic values only. Preview again if the active version changes.
+5. Choose **Actions → Capture settings for this session**. Change the sensor or thermal settings, then choose **Compare and restore**. Select the earlier capture and review the differences. **Restore virtual settings** applies supported changes to this device. Width and feed length are readings.
+6. Reload the page and reopen **Simulated printers** with the same account and lab to continue a running session. Closing a tab does not stop the worker. **Stop session** closes that session’s listeners and discards its devices, drafts, handles, settings snapshots and captures. A worker restart clears every session. Start a new session to begin again.
+
+The [simulation API](programatic_guide.md#simulate-printers) supports the same actions. Virtual handles cannot be used with the live print or recovery APIs.
 
 ## Design and activate a label
 

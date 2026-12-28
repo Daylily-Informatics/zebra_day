@@ -18,7 +18,7 @@ async function reopen(id){
 function draw(){
     const tabs=`<div class="zd-tabs"><button data-act="live" aria-pressed="${!sandbox}">Live network</button><button data-act="sim" aria-pressed="${sandbox}">Simulated printers</button></div>`
     const live=state.lab
-    const description=sandbox?"Temporary printers, separate registry and no physical jobs.":"Only the configured targets for this lab will be checked."
+    const description=sandbox?"Virtual printers run in memory. Stopping a session or restarting the worker clears its devices, settings and captures.":"Only the configured targets for this lab will be checked."
     $("mode").innerHTML=sandbox?tag("Simulation","pending"):tag("Live registry","blue")
     let actions=title("Discovery",description,tabs)
     if(!sandbox){
@@ -44,25 +44,26 @@ function draw(){
         return
     }
     if(!session){
-        const resume=sessions.map((s,i)=>`<div class="zd-row"><b>Session ${esc(s.session.slice(0,8))}</b><small>${s.devices} devices</small><span class="zd-spacer"></span>${btn("open:"+i,"Reopen")}${btn("end:"+i,"Stop")}</div>`).join("")
+        const resume=sessions.map((s,i)=>`<div class="zd-row"><b>Session ${esc(s.session.slice(0,8))}</b><small>${s.devices} devices</small><span class="zd-spacer"></span>${s.can_reopen===true?btn("open:"+i,"Reopen"):"<small>Another operator’s session</small>"}${btn("end:"+i,"Stop")}</div>`).join("")
         page.innerHTML=actions+`<div class="zd-stack">${resume?`<div class="zd-panel zd-pad zd-stack">${resume}</div>`:""}
         <div class="zd-panel"><div class="zd-tools">${picker("scenario","Scenario",scenarios,scenario)}<div class="zd-actions">${btn("add","Add printer")}${btn("start","Start printers","zd-primary",!profiles.length)}</div></div>
         ${table(["Printer","Head density","State","Feed length",""],profiles.map((p,i)=>`<tr><td><b>${p.model}</b></td><td>${p.density} dots/mm</td><td>${esc(faults.find(x=>x[0]===p.state)[1])}</td><td>${p.length} dots</td><td><div class="zd-actions">${btn("configure:"+i,"Edit")}${btn("remove:"+i,"Remove","zd-plain")}</div></td></tr>`).join(""))}
-        <div class="zd-foot"><small>Start creates private listeners. Scan discovers devices and saves the drafts.</small></div></div></div>`
+        <div class="zd-foot"><small>Start opens private listeners. Scan creates drafts for this session only. No TapDB records, printer EUIDs or physical jobs are created.</small></div></div></div>`
         $("scenario").onchange=e=>{scenario=e.target.value;preset();draw()}
         return
     }
-    const equipment=session.devices.map(({address,profile:p,observation},i)=>{
+    const equipment=session.devices.map(({address,profile:p,observation,handle},i)=>{
         const signal=faults.find(([k])=>p[k])||faults[0]
         return `<tr><td><b>${esc(p.model)}</b><small>${esc(p.serial)} · ${p.dots_per_mm} dots/mm</small></td><td><code>${esc(address)}</code><small>${esc(p.tracking)} · ${p.length} dots</small></td>
             <td>${tag(signal[1],signal[0]==="ready"?"good":"pending")}<small>${observation?esc(observation.media.reported_length_mm)+" mm · "+age(observation.observed_at):"No reading"}</small></td>
-            <td>${esc(p.zebra_euid===null?"Unavailable":p.zebra_euid||"Empty")}</td>
+            <td><code>${esc(handle===null?"Unidentified":handle)}</code></td>
+            <td><code>${esc(p.zebra_euid===null?"Unavailable":p.zebra_euid||"Empty")}</code></td>
             <td><div class="zd-actions">${btn("configure:"+i,"Edit")}${btn("move:"+i,"Move IP")}${btn("more:"+i,"Actions","zd-plain")}</div></td></tr>`
     }).join("")
-    page.innerHTML=actions+`<div class="zd-stack"><div class="zd-panel"><div class="zd-tools"><div><h2>Simulation · ${esc(session.session.slice(0,8))}</h2><p>These devices cannot print on the live network.</p></div>
+    page.innerHTML=actions+`<div class="zd-stack"><div class="zd-panel"><div class="zd-tools"><div><h2>Simulation · ${esc(session.session.slice(0,8))}</h2><p>Device handles work only in this session. No TapDB records, printer EUIDs or physical jobs are created.</p></div>
         <div class="zd-actions">${btn("stop","Stop session")}${scanning?btn("cancel","Cancel scan"):btn("scan",session.report?"Scan again":"Scan","zd-primary")}</div></div>
-        ${table(["Virtual printer","Address","Device state","P2",""],equipment)}</div>${results(session.report,session.printers)}
-        ${session.captures.length?`<section class="zd-panel zd-pad zd-stack"><h2>Simulation captures</h2>${session.captures.map(c=>`<details><summary>${esc(c.name)} ${c.revision?(c.private?"· private v":"· public r")+esc(c.revision):""} · ${esc(c.device)}</summary><pre>${esc(c.label)}</pre></details>`).join("")}</section>`:""}</div>`
+        ${table(["Virtual printer","Address","Device state","Session handle","P2 marker",""],equipment)}</div>${results(session.report,session.printers)}
+        ${session.captures.length?`<section class="zd-panel zd-pad zd-stack"><h2>Session captures</h2>${session.captures.map(c=>`<details><summary>${esc(c.name)} ${c.revision?(c.private?"· private v":"· public r")+esc(c.revision):""} · Handle ${esc(c.device)}</summary><pre>${esc(c.label)}</pre></details>`).join("")}</section>`:""}</div>`
 }
 function results(summary,entries){
     const outcomes=summary?.results||[]
@@ -71,14 +72,14 @@ function results(summary,entries){
     const verified=new Set(outcomes.filter(r=>["draft","known","moved"].includes(r.outcome)).map(r=>r.euid))
     const drafts=entries.filter(r=>(!sandbox||verified.has(r.euid))&&r.status==="draft"&&r.state!=="Identity conflict"&&!r.device_manifest?.identity_review&&!excluded.has(r.address||r.ip_address))
     const draftCount=outcomes.filter(x=>x.outcome==="draft").length
-    const result=summary?`<div class="zd-panel"><div class="zd-tools"><h2>${summary.state==="canceled"?"Scan canceled":!summary.replied?"No printers replied":`${summary.replied} ${summary.replied===1?"reply":"replies"} · ${draftCount} new ${draftCount===1?"draft":"drafts"}`}</h2><small>${summary.checked??0} targets checked · ${esc(summary.state)}</small></div>${rows?table(["Device","Address","Outcome","Record"],rows):""}</div>`:""
+    const result=summary?`<div class="zd-panel"><div class="zd-tools"><h2>${summary.state==="canceled"?"Scan canceled":!summary.replied?"No printers replied":`${summary.replied} ${summary.replied===1?"reply":"replies"} · ${draftCount} new ${draftCount===1?"draft":"drafts"}`}</h2><small>${summary.checked??0} targets checked · ${esc(summary.state)}</small></div>${rows?table(["Device","Address","Outcome",sandbox?"Session handle / detail":"Record"],rows):""}</div>`:""
     const breakdown=summary?.groups?.length?'<div class="zd-panel zd-pad zd-row">'+summary.groups.map(g=>
         tag(g.name+" · "+g.replied+" of "+g.targets+" replied","blue")).join("")+"</div>":""
     return breakdown+result+`<div class="zd-panel"><div class="zd-tools"><h2>${sandbox?"Simulation · ":""}Drafts (${drafts.length})</h2>${btn("activate","Activate selected","zd-primary",!drafts.length||!sandbox&&!allowed("manage"))}</div>
     ${drafts.length?table(["Select","Serial","Display name","Room / bench"],drafts.map(r=>`<tr>
         <td><input type="checkbox" aria-label="Select ${esc(r.serial)}" data-id="${esc(r.id||r.euid)}" data-revision="${r.revision??r.record_revision}"></td>
         <td>${esc(r.serial)}</td><td><input aria-label="Name" value="${esc(r.name||r.printer_name)}"></td>
-        <td><input aria-label="Location" value="${esc(r.location||r.lab_location)}"></td></tr>`).join("")):blank("No pending drafts","Only newly identified printers appear here. Active printers stay registered when they move.")}</div>`
+        <td><input aria-label="Location" value="${esc(r.location||r.lab_location)}"></td></tr>`).join("")):blank("No pending drafts",sandbox?"Scan to identify virtual printers. A moved device keeps its handle within this session.":"Only newly identified printers appear here. Active printers stay registered when they move.")}</div>`
 }
 async function configure(i){
     const p=session?.devices[i].profile||profiles[i]
@@ -115,16 +116,16 @@ async function privateLabel(device){
 }
 async function recovery(device){
     session=await rpc("configurations",{device})
-    if(!session.snapshots.length)throw Error("Save a configuration for this virtual printer first.")
-    const saved=await dialog("Simulation · recovery",
-        picker("snapshot","Configuration",session.snapshots.map(s=>[s.configuration_euid,time(s.observed_at)+" · "+s.report_fields.tracking])),"Compare settings")
+    if(!session.snapshots.length)throw Error("Capture settings for this virtual printer in the current session first.")
+    const saved=await dialog("Simulation · compare settings",
+        picker("snapshot","Settings captured this session",session.snapshots.map(s=>[s.configuration_euid,time(s.observed_at)+" · "+s.report_fields.tracking])),"Compare settings")
     if(!saved)return
     session=await rpc("compare",{device,...saved})
     const changes=Object.entries(session.comparison.fields)
     const rows=changes.map(([key,v])=>`<tr><td>${esc(key.replaceAll("_"," "))}</td><td>${esc(v.saved)}</td><td>${esc(v.current)}</td><td>${esc(v.can_restore?v.saved===v.current?"Unchanged":"Restore":"Read only")}</td></tr>`).join("")
     const canRestore=changes.some(([,v])=>v.can_restore&&v.current!==v.saved)
     const confirm=await dialog("Simulation · settings comparison",
-        table(["Field","Saved","Reported","Action"],rows)+"<p>Length and width are readings. Recovery only sends supported settings to this virtual printer.</p>",canRestore?"Restore virtual settings":"Close")
+        table(["Field","Session capture","Reported","Action"],rows)+"<p>Length and width are readings. Restore applies supported settings to this virtual printer for the current session only.</p>",canRestore?"Restore virtual settings":"Close")
     if(confirm&&canRestore){
         session=await rpc("restore",{device,...saved})
         note("Simulation · "+session.recovery.status+" · "+session.recovery.detail)
@@ -136,11 +137,16 @@ async function act(value){
     if(action==="live"||action==="sim"){
         if(scanning)return
         sandbox=action==="sim"
+        if(sandbox){session=null;sessions=[]}
         draw()
         if(sandbox&&state.lab.simulator){
             sessions=(await rpc("list")).sessions
             const current=sessionStorage.getItem(key())
-            if(sessions.some(s=>s.session===current))await reopen(current)
+            if(sessions.some(s=>s.session===current&&s.can_reopen===true))await reopen(current)
+            else if(current){
+                sessionStorage.removeItem(key())
+                note("The previous session is unavailable. Reopen a listed session or start a new one.")
+            }
         }
     }else if(action==="open")await reopen(sessions[i].session)
     else if(action==="remove")profiles.splice(i,1)
@@ -162,8 +168,8 @@ async function act(value){
     }else if(action==="cancel"){await rpc("cancel");return}
     else if(action==="stop"||action==="end"){
         await rpc("stop",{session:action==="end"?sessions[i].session:session.session})
-        session=null;sessionStorage.removeItem(key())
-        sessions=(await rpc("list")).sessions;note("Session stopped")
+        session=null;sessions=[];sessionStorage.removeItem(key());draw()
+        sessions=(await rpc("list")).sessions;note("Session stopped. Its virtual devices, settings and captures were cleared.")
     }else if(action==="activate"){
         const selected=Array.from(page.querySelectorAll("input[data-id]:checked"),b=>{
             const [,name,location]=b.closest("tr").querySelectorAll("input")
@@ -176,7 +182,7 @@ async function act(value){
         note(result.map(r=>`${r.euid} · ${r.reason||r.status}`).join(" / "))
     }else if(action==="move")session=await rpc("move",{device:i})
     else if(action==="more"){
-        const choice=await dialog("Simulation actions",picker("choice","Action",[["refresh","Read device"],["backup","Save configuration"],["recovery","Compare and restore"],["assign","Assign issued P2"],["reset","Clear virtual metadata"],["conflict","Use another simulated P2"],["preview","Preview public example"],...(allowed("print")?[["private","Preview active private label"]]:[]),["capture","Capture ZPL only"]])+`<label>ZPL for capture<textarea name="label" rows="3"></textarea></label>`,"Apply")
+        const choice=await dialog("Simulation actions",picker("choice","Action",[["refresh","Read device"],["backup","Capture settings for this session"],["recovery","Compare and restore"],["assign","Set P2 to this device’s handle"],["reset","Clear virtual metadata"],["conflict","Set P2 to another device’s handle"],["preview","Preview public example"],...(allowed("print")?[["private","Preview active private label"]]:[]),["capture","Capture ZPL only"]])+`<label>ZPL for capture<textarea name="label" rows="3"></textarea></label>`,"Apply")
         if(!choice)return
         if(choice.choice==="recovery"){
             await recovery(i)
@@ -199,7 +205,7 @@ async function act(value){
             session=await rpc("capture",{device:i,...form,preview_id:proof.preview_id})
             note("Simulation capture saved for this session.")
         }else session=await rpc(choice.choice,{device:i,label:choice.label})
-        if(session.backup)note("Saved virtual settings · "+session.backup.configuration_euid)
+        if(session.backup)note("Settings captured for this session only · "+session.backup.configuration_euid)
         if(session.metadata)note(session.metadata.state+" · "+session.metadata.detail)
         if(choice.choice==="capture")note("Captured in simulation · "+session.captured)
     }

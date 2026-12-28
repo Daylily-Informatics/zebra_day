@@ -11,12 +11,10 @@ from functools import cache
 from importlib.resources import files
 from typing import Literal
 
-from daylily_tapdb.revisions import RevisionConflict
 from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from zebra_day.fleet_access import policy
-from zebra_day.fleet_store import lock, properties, store
 
 FIELD = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
 
@@ -122,6 +120,13 @@ def packaged_styles():
     return styles
 
 
+def store(client, write=False):
+    """Only private label operations open the shared fleet store."""
+    from zebra_day.fleet_store import store as open_store
+
+    return open_store(client, write)
+
+
 def _visible(db, lab, access):
     home = db.lab(lab)
     owned = db.children(home, "owns_design", "design").all()
@@ -152,6 +157,8 @@ def _named(db, lab, access, name):
 
 
 def _editions(db, design):
+    from zebra_day.fleet_store import properties
+
     return sorted(
         db.children(design, "has_edition", "edition").all(),
         key=lambda r: properties(r)["number"],
@@ -160,6 +167,8 @@ def _editions(db, design):
 
 
 def _choice(db, lab, design):
+    from zebra_day.fleet_store import properties
+
     current = db.children(db.lab(lab), "activated", "activation").all()
     options = {v.uid for v in _editions(db, design)}
     for event in sorted(current, key=lambda r: properties(r)["at"], reverse=True):
@@ -170,6 +179,8 @@ def _choice(db, lab, design):
 
 
 def _activate(db, lab, version, actor):
+    from zebra_day.fleet_store import lock
+
     lock(db.db, "activate/" + lab)
     return db.create(
         "activation",
@@ -179,6 +190,8 @@ def _activate(db, lab, version, actor):
 
 
 def library(client, lab):
+    from zebra_day.fleet_store import properties
+
     access = policy(client)
     access.require(lab, "view")
     with store(client) as db:
@@ -204,6 +217,10 @@ def library(client, lab):
 
 
 def save(client, lab, art: Artwork, *, previous=None, activate=False, origin=None, migration=None):
+    from daylily_tapdb.revisions import RevisionConflict
+
+    from zebra_day.fleet_store import lock, properties
+
     access = policy(client)
     if not (activate and origin and "key" in origin):
         access.require(lab, "design")
@@ -259,6 +276,8 @@ def save(client, lab, art: Artwork, *, previous=None, activate=False, origin=Non
 
 
 def import_public(client, lab, key, previous, activate, *, revision):
+    from daylily_tapdb.revisions import RevisionConflict
+
     entry = catalogue().get(key)
     if not entry or entry["revision"] != revision:
         raise RevisionConflict("The public label changed. Reopen its preview before importing.")
@@ -285,6 +304,8 @@ def activate_version(client, lab, edition):
 
 
 def share_design(client, lab, uid, recipient, enabled):
+    from zebra_day.fleet_store import lock
+
     access = policy(client)
     access.require(lab, "share")
     if recipient == lab or recipient not in access.organization(lab):
@@ -302,6 +323,8 @@ def share_design(client, lab, uid, recipient, enabled):
 
 
 def resolve(client, lab, name, density, fields):
+    from zebra_day.fleet_store import properties
+
     access = policy(client)
     access.require(lab, "view")
     with store(client) as db:
