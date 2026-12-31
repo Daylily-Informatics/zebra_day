@@ -174,3 +174,22 @@ A lab without printers or a printer ID outside the requested lab returns HTTP 40
 - `POST /api/v1/print/resolve` resolves the destination and ZPL. `POST /api/v1/render` returns ZPL and a generated PNG URL, and `POST /api/v1/render/png` returns PNG bytes. Use a template or raw ZPL for rendering. These endpoints do not dispatch a job.
 - The structured private-label API accepts label lines, an optional barcode and a supported size (`2x1` or `2x2` inches). `POST /api/v1/private-labels/render/png` and `POST /api/v1/private-labels/render/pdf` return downloads. `POST /api/v1/private-labels/print` requires a request UUID, lab, active socket printer EUID, DPI (203, 300 or 600) and label. It uses the tracked dispatch path and omits rendered ZPL from the response.
 - Dayhoff configures distinct caller scopes. Bloom's print credential and Atlas's private-label credential grant different route sets. Use a credential issued for the integration. The running service exposes its request and response schema at `/openapi.json` under its access policy.
+
+## Hosted problem reporting
+
+The hosted web application can enable Asterism for authenticated staff. A signed-out visitor can contact [support](mailto:support@lsmc.bio). Signed-in staff use **Report a problem** in the footer. The authenticated API offers the same actions without opening the GUI.
+
+Use an existing Zebra workforce identity. Send the paired workforce tokens as `Authorization: Bearer <access-token>` and `X-LSMC-ID-Token`, plus `X-LSMC-Provider` set to `Google` or `COGNITO`. Do not send cookies with the pair. The web service uses its registered broker exchange to verify the caller's active Zebra entitlement on each request. Fleet, printer and service tokens do not qualify. Session clients use the existing signed browser session and supply their same-origin `Origin` and session-bound `X-CSRF-Token` on writes.
+
+| Action | Method and path |
+| --- | --- |
+| Find available page names and controls | `GET /api/v1/support/pages` |
+| Preview the selected source and repository | `GET /api/v1/support/reports/preview?page=printers&control=Fleet` |
+| File reviewed text | `POST /api/v1/support/reports` |
+| Read my report history | `GET /api/v1/support/reports/history` |
+| Retrieve one receipt | `GET /api/v1/support/reports/{request_key}` |
+| Reconcile a pending receipt by its original reference | `POST /api/v1/support/reports/{request_key}/reconcile` |
+
+For submission, provide a fresh UUIDv4 `request_key`, a single-line `title` of up to 160 characters, a `description` of up to 5,000 characters and the registered `page`. An optional `control` names a registered control. The service supplies a canonical page URL and GUI source repository. Lab names, printer identities and label data are never selected automatically. Keep text free of names, specimen identifiers, labels, credentials and customer details.
+
+A delivered receipt contains the issue link. A rejected receipt records a definitive refusal. HTTP 202 means the result is pending. Reconcile the same reference to look up the original issue. HTTP 409 indicates a key reused with changed report content. HTTP 503 with `X-Asterism-Status: not-submitted` indicates that filing could not start.

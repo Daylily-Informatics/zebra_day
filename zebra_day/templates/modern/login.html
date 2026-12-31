@@ -10,13 +10,16 @@
 </head>
 <body class="auth-page">
     {% set hosted = auth_mode == "external_broker" %}
+    {% if hosted and not signed_out %}
+    <script defer src="/static/js/open_login.js"></script>
+    {% endif %}
     {% set provider = "LSMC Login" if hosted else "AWS Cognito" %}
     {% include "modern/_chrome.html" %}
     <div class="zebra-stripe-bar"></div>
     <main class="auth-layout">
         <section class="auth-shell-grid">
             <div class="auth-copy">
-                <span class="auth-badge">Authentication Required</span>
+                <span class="auth-badge">{{ 'Signed out' if signed_out else 'Authentication Required' }}</span>
                 <p class="auth-eyebrow">Zebra Day</p>
                 <h1 class="auth-title">Sign in to Zebra Day</h1>
                 <p class="auth-description">Use your operator account to manage printers and labels.</p>
@@ -36,7 +39,7 @@
                     {% if hosted %}Signing out here ends only Zebra Day in this browser.
                     {% else %}Your Cognito groups determine your fleet access.{% endif %}
                 </p>
-                <a href="/auth/login?next={{ login_next | urlencode }}" class="action-card auth-primary-btn" data-testid="login-cta">
+                <a href="/auth/login?next={{ login_next | urlencode }}" class="action-card auth-primary-btn" id="login-entry" data-testid="login-cta">
                     <i class="fas fa-right-to-bracket"></i>
                     <div>
                         <strong>Sign in with {{ provider }}</strong>

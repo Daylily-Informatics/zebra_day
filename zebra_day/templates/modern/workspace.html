@@ -4,9 +4,9 @@
 {% block content %}
 <div id="studio" class="zd" data-screen="{{ active_page }}" data-lab="{{ home_lab }}">
   <div class="zd-scope" id="zd-scope" hidden>
-    <label>Organization <select id="org"></select></label>
-    <label>Site <select id="site"></select></label>
-    <label>Lab <select id="lab"></select></label>
+    <label>Organization <select data-asterism-control="Organization" id="org"></select></label>
+    <label>Site <select data-asterism-control="Site" id="site"></select></label>
+    <label>Lab <select data-asterism-control="Lab" id="lab"></select></label>
     <span class="zd-spacer"></span><span id="mode"></span>
   </div>
   <div id="zd-error" role="alert" hidden></div>

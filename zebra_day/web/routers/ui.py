@@ -43,8 +43,10 @@ def get_modern_context(request: Request, active_page: str = "", **kwargs) -> dic
     settings = request.app.state.settings
     chrome = getattr(request.app.state, "chrome_context", {})
     git_metadata = getattr(request.app.state, "git_metadata", {})
+    reports = getattr(request.app.state, "staff_report_options", None)
     return {
         "request": request,
+        "report_options": reports(request, active_page) if reports else None,
         "active_page": active_page,
         "api_base": "/api/v1",
         "local_ip": request.app.state.local_ip,

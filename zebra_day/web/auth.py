@@ -33,7 +33,7 @@ from fastapi import Request, status
 from itsdangerous import BadData, URLSafeTimedSerializer
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import JSONResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from zebra_day.client import attribution_scope
 from zebra_day.documentation import DOCUMENTATION_PATH
@@ -333,7 +333,7 @@ def setup_browser(settings: ZebraDaySettings) -> BrowserAuth | None:
             raise ValueError(
                 "The registered broker callback must match the Zebra Day HTTPS origin and /auth/lsmc/callback"
             )
-        logout = "/login"
+        logout = "/login?signed_out=1"
     else:
         raise ValueError("Unsupported authentication mode")
     scope = json.dumps(
@@ -623,6 +623,21 @@ def _requires_json_response(request: Request) -> bool:
 def _staff_failure(
     request: Request, error: InvalidCredentials | AccessDenied | Unavailable
 ) -> Response:
+    if isinstance(error, (Unavailable, AccessDenied)) and not _requires_json_response(request):
+        denied = isinstance(error, AccessDenied)
+        message = "Zebra Day access denied." if denied else "Sign-in is unavailable."
+        page = HTMLResponse(
+            '<!doctype html><html lang="en"><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            '<title>Zebra Day sign-in</title><main><h1>' + message + '</h1>'
+            '<a href="/auth/login">Return to sign-in</a> · '
+            '<a href="mailto:support@lsmc.bio">Email support</a></main></html>',
+            status_code=403 if denied else 503,
+            headers={"Cache-Control": "no-store"},
+        )
+        if denied:
+            request.app.state.browser_auth.browser.logout(request, page)
+        return page
     if isinstance(error, Unavailable):
         return JSONResponse(
             {"detail": "staff_session_unavailable"},
@@ -633,7 +648,7 @@ def _staff_failure(
     if isinstance(error, AccessDenied):
         response = JSONResponse({"detail": "staff_access_denied"}, status_code=403)
     elif request.method == "GET" and request.url.path == "/auth/logout":
-        response = RedirectResponse("/login", status_code=303)
+        response = RedirectResponse("/login?signed_out=1", status_code=303)
     elif request.method == "GET" and not _requires_json_response(request):
         destination = request.url.path
         if request.url.query:
@@ -771,12 +786,61 @@ class CognitoAuthMiddleware(BaseHTTPMiddleware):
         finally:
             reset_invocation_attribution(token)
 
+    async def _report_actor(self, request: Request, call_next: Callable) -> Response:
+        """Exchange the workforce pair only for the support API's human actor."""
+        headers = request.headers
+        fields = ("authorization", "x-lsmc-id-token", "x-lsmc-provider")
+        if (
+            request.app.state.browser_auth.browser.cookie in request.cookies
+            or any(len(headers.getlist(field)) != 1 for field in fields)
+            or not headers["authorization"].startswith("Bearer ")
+        ):
+            return JSONResponse({"detail": "Use a single workforce token pair"}, status_code=401)
+        try:
+            status_code, grant = await _broker_request(
+                self.settings,
+                {"delegation": {
+                    "action": "zebra_report_actor",
+                    "provider": headers["x-lsmc-provider"],
+                    "access_token": headers["authorization"][7:],
+                    "id_token": headers["x-lsmc-id-token"],
+                }},
+            )
+        except Unavailable:
+            return JSONResponse({"detail": "Login unavailable"}, status_code=503)
+        if status_code in {400, 401, 403}:
+            return JSONResponse({"detail": "Staff report access denied"}, status_code=status_code)
+        if (
+            status_code != 200
+            or not isinstance(grant, dict)
+            or grant.get("service") != self.settings.external_broker_service_id
+            or not grant.get("subject")
+            or not grant.get("roles")
+        ):
+            return JSONResponse({"detail": "Missing staff authorization"}, status_code=503)
+        request.state.report_workforce = True
+        request.state.auth_mode = "external_broker"
+        request.state.user = {
+            "auth_mode": "external_broker", "sub": grant["subject"], "roles": grant["roles"]
+        }
+        return await self._continue_authenticated(request, call_next)
+
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
         if self.settings.auth_mode == "none" or _is_public(request):
             return await call_next(request)  # type: ignore[no-any-return]
 
         if request.url.path in LOCAL_DOCS_PATHS and _is_loopback_request(request):
             return await call_next(request)  # type: ignore[no-any-return]
+
+        if (
+            request.url.path.startswith("/api/v1/support/")
+            and getattr(request.app.state, "staff_report_options", None) is not None
+            and any(
+                key in request.headers
+                for key in ("authorization", "x-lsmc-id-token", "x-lsmc-provider")
+            )
+        ):
+            return await self._report_actor(request, call_next)
 
         try:
             session_user = await _session_user(request)

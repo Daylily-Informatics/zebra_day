@@ -24,7 +24,7 @@
           {% for key,path,title in [('dashboard','/','Overview'),('printers','/printers','Fleet'),
               ('discovery','/discovery','Discovery'),('templates','/templates','Labels'),
               ('print','/print','Print'),('jobs','/jobs','Jobs')] %}
-          <a href="{{ path }}" {% if key == active_page %}aria-current="page"{% endif %}>{{ title }}</a>
+          <a href="{{ path }}" data-asterism-control="{{ title }}" {% if key == active_page %}aria-current="page"{% endif %}>{{ title }}</a>
           {% endfor %}
         </nav>
         <details class="zd-user">
@@ -80,6 +80,13 @@
             <div class="footer-content">
                 {% include "modern/_footer_meta.html" %}
                 <div class="footer-links">
+                    {% if report_options %}
+                    <button type="button" class="btn btn-outline btn-sm" data-asterism-open>Report a problem</button>
+                    <script type="module" src="{{ report_options.endpoint }}/assets/reporter.js"
+                            data-asterism-settings="{{ report_options | tojson | forceescape }}"></script>
+                    {% elif auth_enabled and not is_authenticated %}
+                    <a href="mailto:support@lsmc.bio">Email support</a>
+                    {% endif %}
                     <a href="/admin"><i class="fas fa-shield-halved"></i> Admin</a>
                     <a href="/docs" target="_blank"><i class="fas fa-book"></i> API Docs</a>
                     <a href="https://github.com/Daylily-Informatics/zebra_day" target="_blank"><i class="fab fa-github"></i> GitHub</a>

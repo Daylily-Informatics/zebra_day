@@ -104,7 +104,7 @@ def resolve_tapdb_config_path(settings: ZebraDaySettings) -> str:
     return str(resolved)
 
 
-def build_tapdb_host_bridge(settings: ZebraDaySettings) -> TapdbHostBridge:
+def build_tapdb_host_bridge(settings: ZebraDaySettings, *, reports=None) -> TapdbHostBridge:
     return TapdbHostBridge(
         auth_mode="host_session",
         service_name="zebra-day",
@@ -128,7 +128,8 @@ def build_tapdb_host_bridge(settings: ZebraDaySettings) -> TapdbHostBridge:
             # The overlays extend templates/... from the installed, pinned TapDB GUI.
             str(files("daylily_tapdb.gui")),
         ),
-        extra_context=lambda _request: {
+        extra_context=lambda request: {
+            "report_options": reports(request, "tapdb") if reports else None,
             "zebra_day_embedded": True,
             "deployment": settings.deployment_code,
         },
@@ -142,7 +143,9 @@ def mount_tapdb_surfaces(app: FastAPI, settings: ZebraDaySettings) -> bool:
     if not Path(config_path).is_file():
         raise FileNotFoundError(f"TapDB config file is required: {config_path}")
 
-    bridge = build_tapdb_host_bridge(settings)
+    bridge = build_tapdb_host_bridge(
+        settings, reports=getattr(app.state, "staff_report_options", None)
+    )
     embedded = create_tapdb_gui_app(config_path=config_path, host_bridge=bridge)
     app.state.tapdb_gui = embedded
     app.mount("/tapdb", embedded)

@@ -1,2 +1,7 @@
 <link rel="stylesheet" href="/static/tapdb_text.css">
 <script defer src="/static/js/tapdb_text.js"></script>
+{% set support = tapdb_gui_host_context(request).report_options %}
+{% if support %}
+<script type="module" src="{{ support.endpoint }}/assets/reporter.js"
+        data-asterism-settings="{{ support | tojson | forceescape }}"></script>
+{% endif %}

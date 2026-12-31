@@ -171,9 +171,18 @@ def create_app(
         return JSONResponse(status_code=409, content={"detail": str(exc)})
 
     app.state.browser_auth = setup_browser(resolved_settings)
+    app.state.staff_report_options = None
+    if "ZEBRA_ASTERISM_CREDENTIALS_FILE" in os.environ:
+        from zebra_day.web.staff_reports import install
+
+        install(app, Path(os.environ["ZEBRA_ASTERISM_CREDENTIALS_FILE"]))
 
     @app.exception_handler(Unavailable)
-    async def provider_unavailable(request: Request, exc: Unavailable) -> JSONResponse:
+    async def provider_unavailable(request: Request, exc: Unavailable):
+        if "text/html" in request.headers.get("accept", "") and request.url.path.startswith("/auth/"):
+            from zebra_day.web.auth import _staff_failure
+
+            return _staff_failure(request, exc)
         return provider_error(request, exc)
 
     app.add_middleware(
@@ -443,13 +452,14 @@ def create_app(
             return RedirectResponse(url="/auth/error?reason=auth_error", status_code=302)
 
     @app.get("/login", name="login_page", response_class=HTMLResponse)
-    async def login_page(request: Request, next: str = "/"):
+    async def login_page(request: Request, next: str = "/", signed_out: bool = False):
         from zebra_day.web.routers import ui
 
         context = ui.get_modern_context(
             request,
             active_page="",
             login_next=next or "/",
+            signed_out=signed_out,
         )
         return templates.TemplateResponse(request, "modern/login.html", context, status_code=200)
 

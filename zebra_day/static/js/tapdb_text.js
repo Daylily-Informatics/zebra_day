@@ -1,6 +1,14 @@
 // The embedded TapDB shell owns its navigation, theme and graph controls.
 (() => {
   const root = document.documentElement;
+  const footer = document.querySelector("footer");
+  if (footer && document.querySelector("script[data-asterism-settings]")) {
+    const report = document.createElement("button");
+    report.type = "button";
+    report.dataset.asterismOpen = "";
+    report.textContent = "Report a problem";
+    footer.append(" ", report);
+  }
   const canvas = document.getElementById("tapdb-graph");
   let offset = 0;
   let graph = null;

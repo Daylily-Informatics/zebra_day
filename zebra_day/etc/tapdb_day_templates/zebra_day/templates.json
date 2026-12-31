@@ -2,6 +2,19 @@
   "$comment": "Zebra Day template declarations for new DAY records",
   "templates": [
     {
+      "name": "Zebra support receipt",
+      "polymorphic_discriminator": "data_template",
+      "category": "support",
+      "type": "github-issue-receipt",
+      "subtype": "generic",
+      "version": "1.0",
+      "instance_prefix": "ZG",
+      "instance_polymorphic_identity": "data_instance",
+      "bstatus": "active",
+      "is_singleton": false,
+      "json_addl": {}
+    },
+    {
       "name": "zebra_day Lab",
       "polymorphic_discriminator": "equipment_template",
       "category": "fleet",
